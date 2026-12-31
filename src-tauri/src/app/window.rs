@@ -1451,6 +1451,10 @@ fn build_window(
 
     window_builder = window_builder.initialization_script(include_str!("../inject/toast.js"));
 
+    // YouTube ad blocker; the script itself no-ops off youtube.com hosts.
+    window_builder =
+        window_builder.initialization_script(include_str!("../inject/youtube_adblock.js"));
+
     // WebView2's native Fullscreen API already drives Tauri's window fullscreen.
     // Keep its top-layer layout and player controls instead of overriding the API.
     #[cfg(not(target_os = "windows"))]
