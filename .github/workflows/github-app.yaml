@@ -1,0 +1,25 @@
+name: Build GitHub App
+
+# Dedicated entry point for packaging github.com as a desktop app: the
+# merged custom title bar and the GitHub tab strip engage automatically on
+# github.com pages (see src-tauri/src/inject/windows_titlebar.js and
+# tabs.js). All build logic lives in single-app.yaml.
+on:
+  workflow_dispatch:
+    inputs:
+      debug:
+        description: "Build in debug mode (enables DevTools/console)"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/single-app.yaml
+    with:
+      name: github
+      title: GitHub
+      name_zh: GitHub
+      url: https://github.com/
+      debug: ${{ inputs.debug }}
+    secrets: inherit
