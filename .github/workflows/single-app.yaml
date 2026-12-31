@@ -10,19 +10,19 @@ on:
       name:
         description: "App Name"
         required: true
-        default: "twitter"
+        default: "youtubemusic"
       title:
         description: "App Title"
         required: true
-        default: "Twitter"
+        default: "YouTubeMusic"
       name_zh:
         description: "App Name in Chinese"
         required: true
-        default: "推特"
+        default: "YouTubeMusic"
       url:
         description: "App URL"
         required: true
-        default: "https://x.com/"
+        default: "https://music.youtube.com/"
       icon:
         description: "App Icon"
         required: false
@@ -48,22 +48,22 @@ on:
         description: "App Name"
         type: string
         required: true
-        default: "twitter"
+        default: "youtubemusic"
       title:
         description: "App Title"
         required: true
         type: string
-        default: "Twitter"
+        default: "YouTubeMusic"
       name_zh:
         description: "App Name in Chinese"
         required: true
         type: string
-        default: "推特"
+        default: "YouTubeMusic"
       url:
         description: "App URL"
         required: true
         type: string
-        default: "https://x.com/"
+        default: "https://music.youtube.com/"
       icon:
         description: "App Icon"
         type: string
