@@ -147,8 +147,7 @@
     },
     "showSystemTray": {
       "type": "boolean",
-      "description": "Show a system tray icon.",
-      "default": false
+      "description": "Show a system tray icon. Default true on Windows, false elsewhere; set false or use --no-show-system-tray to opt out on Windows."
     },
     "systemTrayIcon": {
       "type": "string",

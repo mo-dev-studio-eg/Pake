@@ -22,6 +22,34 @@ describe('CLI options', () => {
     },
   );
 
+  it('defaults the system tray on for Windows and parses the opt-out', () => {
+    const option = program.options.find(
+      (item) => item.long === '--no-show-system-tray',
+    );
+    expect(option).toBeDefined();
+    const expectedDefault = process.platform === 'win32';
+    for (const { args, expected } of [
+      { args: [] as string[], expected: expectedDefault },
+      { args: ['--no-show-system-tray'], expected: false },
+      { args: ['--show-system-tray'], expected: true },
+    ]) {
+      // Parse the positive/negative pair together so they share one
+      // attribute exactly as real invocations see it.
+      const fresh = getCliProgram();
+      const command = new Command();
+      for (const long of ['--show-system-tray', '--no-show-system-tray']) {
+        const found = fresh.options.find((item) => item.long === long);
+        expect(found, long).toBeDefined();
+        command.addOption(found!);
+      }
+      command.parse(args, { from: 'user' });
+      expect(command.opts().showSystemTray).toBe(expected);
+      expect(command.getOptionValueSource('showSystemTray')).toBe(
+        args.length === 0 ? 'default' : 'cli',
+      );
+    }
+  });
+
   it('describes --icon platform formats including Icon Composer packages', () => {
     const option = program.options.find((item) => item.long === '--icon');
     expect(option).toBeDefined();

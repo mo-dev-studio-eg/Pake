@@ -406,7 +406,7 @@ pake https://github.com --name GitHub --no-bundle
 
 #### [show-system-tray]
 
-设置应用程序显示在系统托盘，默认为 `false`。
+设置应用程序显示在系统托盘，Windows 上默认为 `true`，macOS 和 Linux 上默认为 `false`。Windows 上可用 `--no-show-system-tray` 取消启用。
 
 ```shell
 --show-system-tray

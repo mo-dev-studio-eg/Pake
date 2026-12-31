@@ -56,7 +56,8 @@ export interface PakeCliOptions {
   // Custom User-Agent, default off
   userAgent: string;
 
-  // Enable system tray, default off for macOS, on for Windows and Linux
+  // Enable system tray, default on for Windows (opt out with
+  // --no-show-system-tray), off for macOS and Linux
   showSystemTray: boolean;
 
   // Tray icon, default same as app icon for Windows and Linux, macOS requires separate png or ico

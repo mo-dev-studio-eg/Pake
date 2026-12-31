@@ -406,10 +406,11 @@ Customize the browser user agent. When omitted, the app sends its platform defau
 
 #### [show-system-tray]
 
-Display the application in system tray. Default is `false`.
+Display the application in system tray. Default is `true` on Windows and `false` on macOS and Linux. On Windows, opt out with `--no-show-system-tray`.
 
 ```shell
 --show-system-tray
+--no-show-system-tray
 ```
 
 #### [system-tray-icon]

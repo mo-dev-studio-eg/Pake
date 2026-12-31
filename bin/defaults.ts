@@ -17,7 +17,8 @@ export const DEFAULT_PAKE_OPTIONS: PakeCliOptions = {
   disabledWebShortcuts: false,
   activationShortcut: '',
   userAgent: '',
-  showSystemTray: false,
+  // Windows only: the tray (and its menu) is on by default there.
+  showSystemTray: process.platform === 'win32',
   multiArch: false,
   targets: (() => {
     switch (process.platform) {

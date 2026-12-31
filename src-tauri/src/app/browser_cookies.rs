@@ -279,7 +279,7 @@ mod windows_impl {
     fn dpapi_unprotect(encrypted: &[u8]) -> Result<Vec<u8>, String> {
         use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
         let input = CRYPT_INTEGER_BLOB {
-            cb: encrypted.len() as u32,
+            cbData: encrypted.len() as u32,
             pbData: encrypted.as_ptr() as *mut u8,
         };
         let mut output = CRYPT_INTEGER_BLOB::default();
@@ -297,13 +297,13 @@ mod windows_impl {
             )
         };
         result.map_err(|_| "DPAPI decrypt failed".to_string())?;
-        if output.pbData.is_null() || output.cb == 0 {
+        if output.pbData.is_null() || output.cbData == 0 {
             return Err("DPAPI returned no key".to_string());
         }
-        // SAFETY: CryptUnprotectData allocated cb bytes at pbData (freed
+        // SAFETY: CryptUnprotectData allocated cbData bytes at pbData (freed
         // below with LocalFree, matching its allocation contract).
         let plain = unsafe {
-            std::slice::from_raw_parts(output.pbData, output.cb as usize).to_vec()
+            std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec()
         };
         // SAFETY: pbData came from CryptUnprotectData, whose memory LocalFree
         // releases; this runs once for this call's output.

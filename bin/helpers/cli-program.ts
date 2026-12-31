@@ -166,6 +166,14 @@ ${green('|_|   \\__,_|_|\\_\\___|  can turn any webpage into a desktop app with 
         .hideHelp(),
     )
     .addOption(
+      new Option(
+        '--no-show-system-tray',
+        'Disable the system tray (default on Windows)',
+      )
+        .default(DEFAULT.showSystemTray)
+        .hideHelp(),
+    )
+    .addOption(
       new Option('--system-tray-icon <string>', 'Custom system tray icon')
         .default(DEFAULT.systemTrayIcon)
         .hideHelp(),
