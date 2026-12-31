@@ -142,23 +142,75 @@ mod windows_impl {
             .collect()
     }
 
-    fn read_firefox(app_domain: Option<&str>) -> Result<Vec<BrowserCookie>, String> {
-        let roaming = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .ok_or("APPDATA missing")?;
-        let firefox_dir = roaming.join("Mozilla").join("Firefox");
+    /// Firefox-family browsers share the same `profiles.ini` +
+    /// `cookies.sqlite` layout; only the roaming root differs.
+    fn firefox_roots() -> Vec<(&'static str, PathBuf)> {
+        let Some(roaming) = std::env::var_os("APPDATA").map(PathBuf::from) else {
+            return Vec::new();
+        };
+        let candidates: [(&'static str, PathBuf); 8] = [
+            ("Firefox", roaming.join("Mozilla").join("Firefox")),
+            ("Zen", roaming.join("zen")),
+            ("LibreWolf", roaming.join("librewolf")),
+            ("Floorp", roaming.join("Floorp")),
+            ("Waterfox", roaming.join("Waterfox")),
+            (
+                "Waterfox",
+                roaming.join("Waterfox Ltd").join("Waterfox"),
+            ),
+            (
+                "Pale Moon",
+                roaming
+                    .join("Moonchild Productions")
+                    .join("Pale Moon"),
+            ),
+            ("SeaMonkey", roaming.join("Mozilla").join("SeaMonkey")),
+        ];
+        candidates
+            .into_iter()
+            .filter(|(_, root)| root.join("profiles.ini").exists())
+            .collect()
+    }
+
+    fn read_firefox_store(
+        label: &str,
+        firefox_dir: &Path,
+        app_domain: Option<&str>,
+    ) -> Result<Vec<BrowserCookie>, String> {
         let ini = std::fs::read_to_string(firefox_dir.join("profiles.ini"))
-            .map_err(|_| "Firefox not found".to_string())?;
-        let profile = firefox_profile_path(&firefox_dir, &ini)
-            .ok_or("Firefox profile not found".to_string())?;
+            .map_err(|_| format!("{label} profiles.ini unreadable"))?;
+        let profile = firefox_profile_path(firefox_dir, &ini)
+            .ok_or_else(|| format!("{label} profile not found"))?;
         let db = profile.join("cookies.sqlite");
         if !db.exists() {
-            return Err("Firefox cookie store not found".to_string());
+            return Err(format!("{label} cookie store not found"));
         }
-        let copy = temp_copy(&db, "firefox").ok_or("Cannot copy Firefox cookie store".to_string())?;
+        let copy = temp_copy(&db, "firefox")
+            .ok_or_else(|| format!("Cannot copy {label} cookie store"))?;
         let result = read_firefox_db(&copy, app_domain);
         cleanup_copy(&copy);
         result
+    }
+
+    fn read_firefox_family(
+        app_domain: Option<&str>,
+    ) -> Vec<(String, Result<Vec<BrowserCookie>, String>)> {
+        let roots = firefox_roots();
+        if roots.is_empty() {
+            return vec![(
+                "Firefox-family".to_string(),
+                Err("not found (Firefox, Zen, LibreWolf, Floorp, Waterfox, Pale Moon, SeaMonkey)".to_string()),
+            )];
+        }
+        roots
+            .into_iter()
+            .map(|(label, root)| {
+                (
+                    label.to_string(),
+                    read_firefox_store(label, &root, app_domain),
+                )
+            })
+            .collect()
     }
 
     fn firefox_profile_path(firefox_dir: &Path, ini: &str) -> Option<PathBuf> {
@@ -469,14 +521,16 @@ mod windows_impl {
         let mut report = SyncReport::default();
         let mut all: Vec<BrowserCookie> = Vec::new();
 
-        match read_firefox(app_domain) {
-            Ok(mut found) => {
-                report
-                    .lines
-                    .push(format!("Firefox: {} cookies", found.len()));
-                all.append(&mut found);
+        for (label, result) in read_firefox_family(app_domain) {
+            match result {
+                Ok(mut found) => {
+                    report
+                        .lines
+                        .push(format!("{label}: {} cookies", found.len()));
+                    all.append(&mut found);
+                }
+                Err(err) => report.lines.push(format!("{label}: {err}")),
             }
-            Err(err) => report.lines.push(format!("Firefox: {err}")),
         }
 
         for browser in chromium_browsers() {
@@ -493,6 +547,17 @@ mod windows_impl {
         if chromium_browsers().is_empty() {
             report.lines.push("Chrome/Edge/Brave: not found".to_string());
         }
+
+        // Several Firefox-family browsers can share one profile layout; drop
+        // exact duplicates so the toast count matches what is injected.
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|cookie| {
+            seen.insert((
+                cookie.name.clone(),
+                cookie.domain.clone(),
+                cookie.path.clone(),
+            ))
+        });
 
         report.imported = apply_cookies(window, &all);
         if report.imported > 0 {

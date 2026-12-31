@@ -362,9 +362,13 @@ jobs:
           INPUT_INCOGNITO: ${{ inputs.incognito }}
           INPUT_WIDTH: ${{ inputs.width }}
           INPUT_HEIGHT: ${{ inputs.height }}
+          # Every workflow run gets a higher MSI version so Windows Installer
+          # upgrades an older same-name install instead of repairing/retaining
+          # the previous binary (which kept the native title bar).
+          INPUT_APP_VERSION: "3.23.${{ github.run_number }}"
         run: |
           # Use title as app product name on Windows to preserve display casing
-          $args = $env:INPUT_URL, "--name", $env:INPUT_TITLE
+          $args = $env:INPUT_URL, "--name", $env:INPUT_TITLE, "--app-version", $env:INPUT_APP_VERSION
 
           # Auto-detect local icon or use provided icon
           if (-not [string]::IsNullOrEmpty($env:INPUT_ICON)) {

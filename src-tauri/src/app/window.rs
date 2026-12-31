@@ -1830,6 +1830,16 @@ fn build_window(
     window_builder = window_builder.on_navigation(|_| true);
 
     let window = window_builder.build()?;
+
+    // Re-assert the frameless state on the live window. The builder already
+    // asked for decorations(false), but an MSI repair/upgrade over an older
+    // decorated install or a restored window state can leave the native frame
+    // in place; the injected bar is only correct when it is really gone.
+    #[cfg(target_os = "windows")]
+    if windows_custom_title_bar {
+        let _ = window.set_decorations(false);
+    }
+
     if !visible {
         sync_webview_visibility(&window, false);
     }
