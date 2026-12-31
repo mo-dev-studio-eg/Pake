@@ -1520,7 +1520,8 @@ fn build_window(
 
     window_builder = window_builder
         .initialization_script(include_str!("../inject/event.js"))
-        .initialization_script(include_str!("../inject/style.js"));
+        .initialization_script(include_str!("../inject/style.js"))
+        .initialization_script(include_str!("../inject/freeze_watchdog.js"));
 
     if !window_config.dark_mode {
         window_builder =
@@ -2431,6 +2432,7 @@ fn page_config(
         if windows_custom_title_bar {
             object.insert("windows_custom_title_bar".into(), true.into());
         }
+        object.insert("freeze_watchdog".into(), true.into());
         object.insert(
             "texts".into(),
             crate::util::page_texts(crate::util::UiLanguage::system()),
