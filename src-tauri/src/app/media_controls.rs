@@ -77,7 +77,7 @@ mod windows_impl {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
     use windows::Win32::UI::Shell::{
-        ITaskbarList3, TaskbarList, THUMBBUTTON, THUMBBUTTONFLAGS, THUMBBUTTONMASK, THB_FLAGS,
+        ITaskbarList3, TaskbarList, THUMBBUTTON, THUMBBUTTONMASK, THB_FLAGS,
         THB_ICON, THB_TOOLTIP, THBN_CLICKED, THBF_DISABLED, THBF_ENABLED,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -151,14 +151,18 @@ mod windows_impl {
         let handler: TypedEventHandler<
             SystemMediaTransportControls,
             SystemMediaTransportControlsButtonPressedEventArgs,
-        > = TypedEventHandler::new(move |_sender, args| {
-            if let Ok(button) = args.Button() {
-                if let Some(action) = button_action(button) {
-                    dispatch_action(&handle, action);
+        > = TypedEventHandler::new(
+            move |_sender: windows_core::Ref<SystemMediaTransportControls>,
+                  args: windows_core::Ref<SystemMediaTransportControlsButtonPressedEventArgs>|
+             -> windows_core::Result<()> {
+                if let Ok(button) = args.Button() {
+                    if let Some(action) = button_action(button) {
+                        dispatch_action(&handle, action);
+                    }
                 }
-            }
-            Ok(())
-        });
+                Ok(())
+            },
+        );
         let accepted = unsafe { controls.ButtonPressed(&handler) };
         if accepted.is_err() {
             return None;
@@ -275,7 +279,13 @@ mod windows_impl {
             }
             std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, bgra.len());
             let mask_bytes = [0u8; (size * size) / 8];
-            let mask_bmp = CreateBitmap(size as i32, size as i32, 1, 1, mask_bytes.as_ptr());
+            let mask_bmp = CreateBitmap(
+                size as i32,
+                size as i32,
+                1,
+                1,
+                mask_bytes.as_ptr() as *const core::ffi::c_void,
+            );
             if mask_bmp.is_null() {
                 DeleteObject(color_bmp);
                 return None;

@@ -290,7 +290,7 @@ mod windows_impl {
                 &input,
                 None,
                 None,
-                std::ptr::null_mut(),
+                None,
                 None,
                 0,
                 &mut output,
@@ -308,7 +308,8 @@ mod windows_impl {
         // SAFETY: pbData came from CryptUnprotectData, whose memory LocalFree
         // releases; this runs once for this call's output.
         unsafe {
-            let _ = windows_sys::Win32::System::Memory::LocalFree(output.pbData as *mut core::ffi::c_void);
+            use windows::Win32::Foundation::{LocalFree, HLOCAL};
+            let _ = LocalFree(Some(HLOCAL(output.pbData as *mut core::ffi::c_void)));
         }
         Ok(plain)
     }
