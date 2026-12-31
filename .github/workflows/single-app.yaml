@@ -26,6 +26,11 @@ on:
       icon:
         description: "App Icon"
         required: false
+      debug:
+        description: "Build in debug mode (enables DevTools/console)"
+        required: false
+        type: boolean
+        default: true
       new_window:
         description: "Allow sites to open new windows"
         required: false
@@ -68,6 +73,11 @@ on:
         description: "App Icon"
         type: string
         required: false
+      debug:
+        description: "Build in debug mode (enables DevTools/console)"
+        type: boolean
+        required: false
+        default: true
       new_window:
         description: "Allow sites to open new windows"
         type: boolean
@@ -210,6 +220,7 @@ jobs:
           INPUT_NAME: ${{ inputs.name }}
           INPUT_TITLE: ${{ inputs.title }}
           INPUT_ICON: ${{ inputs.icon }}
+          INPUT_DEBUG: ${{ inputs.debug }}
           INPUT_NEW_WINDOW: ${{ inputs.new_window }}
           INPUT_INCOGNITO: ${{ inputs.incognito }}
           INPUT_WIDTH: ${{ inputs.width }}
@@ -226,6 +237,10 @@ jobs:
 
           if [ "${INPUT_NEW_WINDOW}" = "true" ]; then
             ARGS+=("--new-window")
+          fi
+
+          if [ "${INPUT_DEBUG}" = "true" ]; then
+            ARGS+=("--debug")
           fi
 
           if [ "${INPUT_INCOGNITO}" = "true" ]; then
@@ -271,6 +286,7 @@ jobs:
           INPUT_NAME: ${{ inputs.name }}
           INPUT_TITLE: ${{ inputs.title }}
           INPUT_ICON: ${{ inputs.icon }}
+          INPUT_DEBUG: ${{ inputs.debug }}
           INPUT_NEW_WINDOW: ${{ inputs.new_window }}
           INPUT_INCOGNITO: ${{ inputs.incognito }}
           INPUT_WIDTH: ${{ inputs.width }}
@@ -288,6 +304,10 @@ jobs:
 
           if [ "${INPUT_NEW_WINDOW}" = "true" ]; then
             ARGS+=("--new-window")
+          fi
+
+          if [ "${INPUT_DEBUG}" = "true" ]; then
+            ARGS+=("--debug")
           fi
 
           if [ "${INPUT_INCOGNITO}" = "true" ]; then
@@ -358,6 +378,7 @@ jobs:
           INPUT_NAME: ${{ inputs.name }}
           INPUT_TITLE: ${{ inputs.title }}
           INPUT_ICON: ${{ inputs.icon }}
+          INPUT_DEBUG: ${{ inputs.debug }}
           INPUT_NEW_WINDOW: ${{ inputs.new_window }}
           INPUT_INCOGNITO: ${{ inputs.incognito }}
           INPUT_WIDTH: ${{ inputs.width }}
@@ -379,6 +400,10 @@ jobs:
 
           if ($env:INPUT_NEW_WINDOW -eq "true") {
             $args += "--new-window"
+          }
+
+          if ($env:INPUT_DEBUG -eq "true") {
+            $args += "--debug"
           }
 
           if ($env:INPUT_INCOGNITO -eq "true") {
