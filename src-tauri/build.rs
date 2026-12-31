@@ -29,6 +29,8 @@ fn main() {
             "update_theme_mode",
             "set_zoom",
             "webview_navigate",
+            "get_navigation_state",
+            "set_media_state",
             "set_title_bar_color",
             "titlebar_double_click",
             "quit_app",

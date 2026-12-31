@@ -239,6 +239,32 @@ pub fn history_step(window: &WebviewWindow, back: bool) {
     }
 }
 
+/// Whether the webview history can step in one direction, for the custom
+/// title bar's Back/Forward buttons. WebView2 exposes it as a property; the
+/// other engines have no cheap synchronous read, so they report `false` and
+/// the buttons stay dimmed there (the Windows title bar is their only home).
+pub fn can_step_history(window: &WebviewWindow, back: bool) -> bool {
+    #[cfg(windows)]
+    {
+        let stepped = window.with_webview(move |webview| {
+            let controller = webview.controller();
+            unsafe {
+                if let Ok(core) = controller.CoreWebView2() {
+                    let result = if back { core.CanGoBack() } else { core.CanGoForward() };
+                    return result.unwrap_or(false);
+                }
+                false
+            }
+        });
+        return stepped.unwrap_or(false);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, back);
+        false
+    }
+}
+
 /// Apply the password-save prompt setting, including explicit opt-out.
 ///
 /// This deliberately configures the app's own WebView2 profile; it does not

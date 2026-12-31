@@ -14,6 +14,7 @@ pub mod extensions;
 pub mod header_bar;
 pub mod invoke;
 pub mod local_site;
+pub mod media_controls;
 #[cfg(target_os = "macos")]
 pub mod media_capture;
 #[cfg(any(target_os = "linux", test))]

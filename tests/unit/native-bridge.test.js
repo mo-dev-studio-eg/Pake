@@ -50,7 +50,9 @@ describe("Pake's native bridge", () => {
       metadata: { currentWindow: { label: "pake-2" } },
       invoke: (command, args) => {
         calls.push([command, args]);
-        return Promise.resolve(command.endsWith("is_fullscreen"));
+        return Promise.resolve(
+          command.endsWith("is_fullscreen") || command.endsWith("is_maximized"),
+        );
       },
     });
     const appWindow = window.__PAKE_NATIVE__.window.getCurrentWindow();
@@ -59,6 +61,7 @@ describe("Pake's native bridge", () => {
     await appWindow.setFullscreen(false);
     await appWindow.close();
     expect(await appWindow.isFullscreen()).toBe(true);
+    expect(await appWindow.isMaximized()).toBe(true);
     await appWindow.toggleMaximize();
     await appWindow.maximize();
     await appWindow.minimize();
@@ -72,6 +75,7 @@ describe("Pake's native bridge", () => {
       ["plugin:window|set_fullscreen", { label: "pake-2", value: false }],
       ["plugin:window|close", { label: "pake-2" }],
       ["plugin:window|is_fullscreen", { label: "pake-2" }],
+      ["plugin:window|is_maximized", { label: "pake-2" }],
       ["plugin:window|toggle_maximize", { label: "pake-2" }],
       ["plugin:window|maximize", { label: "pake-2" }],
       ["plugin:window|minimize", { label: "pake-2" }],

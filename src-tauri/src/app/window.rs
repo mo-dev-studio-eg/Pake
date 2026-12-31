@@ -1136,6 +1136,15 @@ fn build_window(
         new_window_features,
     } = opts;
     let is_main_popover = label == "pake" && config.is_popover();
+    // Windows builds frameless by default (the OpenIDEA shape): the injected
+    // custom title bar carries the caption buttons, so only the app's own
+    // windows get it — popups a page opened and the tray popover keep their
+    // native decorations.
+    #[cfg(target_os = "windows")]
+    let windows_custom_title_bar =
+        !is_main_popover && new_window_features.is_none() && !label.starts_with(POPUP_WINDOW_LABEL_PREFIX);
+    #[cfg(not(target_os = "windows"))]
+    let windows_custom_title_bar = false;
     // A window a page opened: a sign-in popup, a blank two-stage one.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let page_popup = new_window_features.is_some();
@@ -1275,7 +1284,8 @@ fn build_window(
         page_config(
             window_config,
             extensions_run(config),
-            new_window_features.is_some()
+            new_window_features.is_some(),
+            windows_custom_title_bar
         )
     );
     // A host-provided marker avoids relying on a site's overridden user agent.
@@ -1428,6 +1438,13 @@ fn build_window(
         .initialization_script(crate::app::page_request::bridge_script())
         .initialization_script(include_str!("../inject/styles.js"));
 
+    // The media capture must land before page scripts set their handlers.
+    #[cfg(target_os = "windows")]
+    if windows_custom_title_bar {
+        window_builder =
+            window_builder.initialization_script(include_str!("../inject/media_session.js"));
+    }
+
     if window_config.enable_find {
         window_builder = window_builder.initialization_script(include_str!("../inject/find.js"));
     }
@@ -1455,6 +1472,12 @@ fn build_window(
     if window_config.title_bar_follows_page() {
         window_builder =
             window_builder.initialization_script(include_str!("../inject/title_bar.js"));
+    }
+
+    #[cfg(target_os = "windows")]
+    if windows_custom_title_bar {
+        window_builder = window_builder
+            .initialization_script(include_str!("../inject/windows_titlebar.js"));
     }
 
     #[cfg(target_os = "macos")]
@@ -1630,7 +1653,7 @@ fn build_window(
     {
         window_builder = window_builder.data_directory(_data_dir).theme(theme);
 
-        if window_config.hide_window_decorations {
+        if window_config.hide_window_decorations || windows_custom_title_bar {
             window_builder = window_builder.decorations(false);
         }
 
@@ -2294,7 +2317,12 @@ fn extensions_run(config: &PakeConfig) -> bool {
 ///
 /// `page_popup` marks a window a page opened, such as a sign-in popup: it is
 /// not the app's window, so the shortcut that goes home leaves it alone.
-fn page_config(window_config: &WindowConfig, extensions_run: bool, page_popup: bool) -> String {
+fn page_config(
+    window_config: &WindowConfig,
+    extensions_run: bool,
+    page_popup: bool,
+    windows_custom_title_bar: bool,
+) -> String {
     let mut value = serde_json::to_value(window_config).unwrap_or_default();
     if let Some(object) = value.as_object_mut() {
         // Use the same public suffix data as native navigation for the configured site.
@@ -2308,6 +2336,9 @@ fn page_config(window_config: &WindowConfig, extensions_run: bool, page_popup: b
         }
         if page_popup {
             object.insert("page_popup".into(), true.into());
+        }
+        if windows_custom_title_bar {
+            object.insert("windows_custom_title_bar".into(), true.into());
         }
         object.insert(
             "texts".into(),
@@ -2337,7 +2368,7 @@ mod site_style_tests {
         ] {
             window.url = format!("https://{host}/");
             let page: serde_json::Value =
-                serde_json::from_str(&page_config(&window, true, false)).unwrap();
+                serde_json::from_str(&page_config(&window, true, false, false)).unwrap();
             assert_eq!(
                 page.get("app_domain"),
                 Some(&serde_json::json!(expected)),
@@ -2352,13 +2383,13 @@ mod site_style_tests {
         let mut window = config.windows[0].clone();
         window.site_styles = false;
         let page = |run| {
-            serde_json::from_str::<serde_json::Value>(&page_config(&window, run, false)).unwrap()
+            serde_json::from_str::<serde_json::Value>(&page_config(&window, run, false, false)).unwrap()
         };
         assert_eq!(page(true)["site_styles"], false);
         assert_eq!(page(false)["site_styles"], true);
         assert!(page(true).get("page_popup").is_none());
         let popup: serde_json::Value =
-            serde_json::from_str(&page_config(&window, true, true)).unwrap();
+            serde_json::from_str(&page_config(&window, true, true, false)).unwrap();
         assert_eq!(popup["page_popup"], true);
     }
 

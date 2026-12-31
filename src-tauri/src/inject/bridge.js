@@ -75,6 +75,7 @@
     close: () => windowCommand("close"),
     startDragging: () => windowCommand("start_dragging"),
     isFullscreen: () => windowCommand("is_fullscreen"),
+    isMaximized: () => windowCommand("is_maximized"),
     setFullscreen: (fullscreen) => windowCommand("set_fullscreen", fullscreen),
     toggleMaximize: () => windowCommand("toggle_maximize"),
     maximize: () => windowCommand("maximize"),

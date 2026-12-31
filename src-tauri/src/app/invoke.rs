@@ -1576,6 +1576,49 @@ pub fn webview_navigate(window: WebviewWindow, action: String) -> Result<(), Str
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NavigationState {
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+}
+
+/// History state for the Windows custom title bar's Back/Forward buttons.
+#[command]
+pub fn get_navigation_state(window: WebviewWindow) -> NavigationState {
+    NavigationState {
+        can_go_back: crate::app::navigation::can_step_history(&window, true),
+        can_go_forward: crate::app::navigation::can_step_history(&window, false),
+    }
+}
+
+/// A page's Media Session state, mirrored to the Windows taskbar thumbnail
+/// toolbar and system media controls. Remote pages can call this, so every
+/// field is bounded and sanitized before it reaches an OS surface.
+#[command]
+pub fn set_media_state(
+    window: WebviewWindow,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    playback_state: Option<String>,
+    has_previous: Option<bool>,
+    has_next: Option<bool>,
+) -> Result<(), String> {
+    use crate::app::media_controls::{sanitize_media_text, MediaState};
+    let state = MediaState {
+        title: sanitize_media_text(title.as_deref().unwrap_or_default()),
+        artist: sanitize_media_text(artist.as_deref().unwrap_or_default()),
+        album: sanitize_media_text(album.as_deref().unwrap_or_default()),
+        playback_state: sanitize_media_text(playback_state.as_deref().unwrap_or_default())
+            .to_ascii_lowercase(),
+        has_previous: has_previous.unwrap_or(false),
+        has_next: has_next.unwrap_or(false),
+    };
+    crate::app::media_controls::set_media_state(&window, state);
+    Ok(())
+}
+
 #[command]
 pub fn titlebar_double_click(window: WebviewWindow) {
     #[cfg(target_os = "macos")]
