@@ -6,11 +6,14 @@
 //! signed in. Nothing runs at startup and nothing is read silently: the
 //! click is the consent.
 //!
-//! Firefox stores cookies unencrypted in `cookies.sqlite`. Chromium browsers
-//! encrypt theirs: pre-v20 profiles decrypt with a DPAPI-protected AES key
-//! from `Local State`, while current Chrome/Edge (App-Bound Encryption, v20)
-//! can only be decrypted by the browser process itself, so those surface a
-//! clear "protected" message instead of a fake success.
+//! Firefox-family browsers (Firefox, Zen, LibreWolf, Floorp, Waterfox,
+//! Pale Moon, SeaMonkey and friends) store cookies unencrypted in
+//! `cookies.sqlite`. Chromium browsers (Chrome, Edge, Brave, Vivaldi, Opera,
+//! Yandex, Arc and others) encrypt theirs: pre-v20 profiles decrypt with a
+//! DPAPI-protected AES key from `Local State`, while current versions
+//! (App-Bound Encryption, v20) can only be decrypted by the browser process
+//! itself, so those surface a clear "protected" message instead of a fake
+//! success.
 
 /// One cookie read from a browser store, ready to hand to the webview.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -164,11 +167,22 @@ mod windows_impl {
         let Some(roaming) = std::env::var_os("APPDATA").map(PathBuf::from) else {
             return Vec::new();
         };
-        let candidates: [(&'static str, PathBuf); 8] = [
+        let candidates: Vec<(&'static str, PathBuf)> = vec![
             ("Firefox", roaming.join("Mozilla").join("Firefox")),
+            (
+                "Firefox Developer Edition",
+                roaming
+                    .join("Mozilla")
+                    .join("Firefox Developer Edition"),
+            ),
+            (
+                "Firefox Nightly",
+                roaming.join("Mozilla").join("Firefox Nightly"),
+            ),
             ("Zen", roaming.join("zen")),
             ("LibreWolf", roaming.join("librewolf")),
             ("Floorp", roaming.join("Floorp")),
+            ("Mercury", roaming.join("Mercury")),
             ("Waterfox", roaming.join("Waterfox")),
             (
                 "Waterfox",
@@ -215,7 +229,7 @@ mod windows_impl {
         if roots.is_empty() {
             return vec![(
                 "Firefox-family".to_string(),
-                Err("not found (Firefox, Zen, LibreWolf, Floorp, Waterfox, Pale Moon, SeaMonkey)".to_string()),
+                Err("not found (Firefox, Zen, LibreWolf, Floorp, Waterfox, Pale Moon, SeaMonkey, Mercury, Nightly)".to_string()),
             )];
         }
         roots
@@ -302,7 +316,7 @@ mod windows_impl {
         let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
             return Vec::new();
         };
-        vec![
+        let mut browsers = vec![
             ChromiumBrowser {
                 label: "Chrome",
                 user_data: local.join("Google").join("Chrome").join("User Data"),
@@ -318,10 +332,52 @@ mod windows_impl {
                     .join("Brave-Browser")
                     .join("User Data"),
             },
-        ]
-        .into_iter()
-        .filter(|browser| browser.user_data.exists())
-        .collect()
+            ChromiumBrowser {
+                label: "Chromium",
+                user_data: local.join("Chromium").join("User Data"),
+            },
+            ChromiumBrowser {
+                label: "Vivaldi",
+                user_data: local.join("Vivaldi").join("User Data"),
+            },
+            ChromiumBrowser {
+                label: "Yandex",
+                user_data: local
+                    .join("Yandex")
+                    .join("YandexBrowser")
+                    .join("User Data"),
+            },
+            ChromiumBrowser {
+                label: "Arc",
+                user_data: local.join("Arc").join("User Data"),
+            },
+            ChromiumBrowser {
+                label: "SRWare Iron",
+                user_data: local
+                    .join("SRWare Iron")
+                    .join("User Data"),
+            },
+        ];
+        // Opera keeps its profile (and Local State) in the roaming root
+        // itself instead of a Default subdirectory.
+        if let Some(roaming) = std::env::var_os("APPDATA").map(PathBuf::from) {
+            browsers.push(ChromiumBrowser {
+                label: "Opera",
+                user_data: roaming
+                    .join("Opera Software")
+                    .join("Opera Stable"),
+            });
+            browsers.push(ChromiumBrowser {
+                label: "Opera GX",
+                user_data: roaming
+                    .join("Opera Software")
+                    .join("Opera GX Stable"),
+            });
+        }
+        browsers
+            .into_iter()
+            .filter(|browser| browser.user_data.exists())
+            .collect()
     }
 
     fn chromium_key(user_data: &Path) -> Result<Vec<u8>, String> {
@@ -406,6 +462,10 @@ mod windows_impl {
     fn read_chromium(browser: &ChromiumBrowser, app_domain: Option<&str>) -> Result<Vec<BrowserCookie>, String> {
         let key = chromium_key(&browser.user_data)?;
         let mut profiles: Vec<PathBuf> = Vec::new();
+        // Opera's profile is the User Data root itself.
+        if browser.user_data.join("Cookies").exists() {
+            profiles.push(browser.user_data.clone());
+        }
         for entry in std::fs::read_dir(&browser.user_data).map_err(|e| e.to_string())? {
             let Ok(entry) = entry else { continue };
             let path = entry.path();
@@ -435,7 +495,10 @@ mod windows_impl {
             }
         }
         if cookies.is_empty() && protected {
-            return Err("protected by App-Bound Encryption in current Chrome/Edge".to_string());
+            return Err(format!(
+                "protected by App-Bound Encryption in current {}",
+                browser.label
+            ));
         }
         Ok(cookies)
     }
@@ -561,7 +624,9 @@ mod windows_impl {
             }
         }
         if chromium_browsers().is_empty() {
-            report.lines.push("Chrome/Edge/Brave: not found".to_string());
+            report
+                .lines
+                .push("Chromium browsers: not found".to_string());
         }
 
         // Several Firefox-family browsers can share one profile layout; drop
