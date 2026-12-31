@@ -94,6 +94,12 @@ describe("YouTube adblock helpers", () => {
     expect(helpers.isAdUrl("https://music.youtube.com/youtubei/v1/player")).toBe(false);
     expect(helpers.isAdUrl("https://example.com/?adformat=1")).toBe(false);
     expect(helpers.isAdUrl("not a url")).toBe(false);
+    // Broader networks beyond Google's.
+    expect(helpers.isAdUrl("https://s.amazon-adsystem.com/iu3")).toBe(true);
+    expect(helpers.isAdUrl("https://cdn.taboola.com/lib/trc/1.js")).toBe(true);
+    expect(helpers.isAdUrl("https://ib.adnxs.com/ttj")).toBe(true);
+    expect(helpers.isAdUrl("https://notcriteo.com/x")).toBe(false);
+    expect(helpers.GENERIC_AD_SELECTORS.length).toBeGreaterThan(5);
   });
 
   it("fast-forwards and mutes the video while an ad plays", () => {

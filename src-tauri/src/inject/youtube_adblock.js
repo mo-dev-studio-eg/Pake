@@ -1,7 +1,9 @@
-// YouTube / YouTube Music ad blocker: removes ad slots from the page and
-// fast-forwards video ads (mute + 16x + skip button + seek to the end)
-// while YouTube reports an ad is playing. DOM APIs only — YouTube pages
-// enforce Trusted Types, so string HTML assignment throws there.
+// Site-wide ad blocker with a YouTube special case: on every host it
+// refuses fetch/XHR requests to ad networks and removes known ad iframes
+// (AdSense units, Taboola/Outbrain widgets); on YouTube/YouTube Music it
+// additionally removes ad slots and fast-forwards video ads (mute + 16x +
+// skip button + seek to the end) while an ad plays. DOM APIs only —
+// YouTube pages enforce Trusted Types, so string HTML assignment throws.
 (function () {
   const FAST_RATE = 16;
 
@@ -24,12 +26,50 @@
     "#related .ad-slot-renderer",
   ];
 
+  // Keep in sync with AD_HOST_SUFFIXES in app/window.rs (native layer).
   const AD_HOST_SUFFIXES = [
     "doubleclick.net",
     "googlesyndication.com",
     "googleadservices.com",
     "adservice.google.com",
     "ads.youtube.com",
+    "amazon-adsystem.com",
+    "adsrvr.org",
+    "criteo.com",
+    "criteo.net",
+    "taboola.com",
+    "outbrain.com",
+    "pubmatic.com",
+    "rubiconproject.com",
+    "openx.net",
+    "appnexus.com",
+    "adnxs.com",
+    "casalemedia.com",
+    "smartadserver.com",
+    "media.net",
+    "mgid.com",
+    "quantserve.com",
+    "adsafeprotected.com",
+    "moatads.com",
+    "lijit.com",
+    "sovrn.com",
+    "advertising.com",
+    "scorecardresearch.com",
+  ];
+
+  // Known ad units on any site: AdSense `ins` tags and ad-network iframes.
+  // Deliberately network-shaped selectors only — no generic class scraping
+  // that could remove real content.
+  const GENERIC_AD_SELECTORS = [
+    "ins.adsbygoogle",
+    "iframe[data-google-query-id]",
+    'iframe[id^="google_ads_frame"]',
+    'iframe[src*="doubleclick.net"]',
+    'iframe[src*="googlesyndication.com"]',
+    'iframe[src*="amazon-adsystem.com"]',
+    'iframe[src*="taboola.com"]',
+    'iframe[src*="outbrain.com"]',
+    'iframe[src*="criteo.com"]',
   ];
 
   function isAdUrl(input) {
@@ -65,12 +105,18 @@
 
   // Exposed for unit tests; the guards below are the only other consumer.
   Object.defineProperty(window, "__PAKE_YT_ADBLOCK__", {
-    value: Object.freeze({ FAST_RATE, AD_SELECTORS, isYouTubeHost, isAdShowing, isAdUrl }),
+    value: Object.freeze({
+      FAST_RATE,
+      AD_SELECTORS,
+      GENERIC_AD_SELECTORS,
+      isYouTubeHost,
+      isAdShowing,
+      isAdUrl,
+    }),
     configurable: true,
   });
 
   if (window.top && window.top !== window) return;
-  if (!isYouTubeHost(window.location?.hostname)) return;
 
   // Network layer inside the page: refuse ad-host requests before they are
   // sent. The native request handler blocks the same hosts at the engine
@@ -110,6 +156,14 @@
     });
   }
 
+  function removeGenericAds() {
+    document.querySelectorAll(GENERIC_AD_SELECTORS.join(",")).forEach((el) => {
+      try {
+        el.remove();
+      } catch (_) {}
+    });
+  }
+
   function fastForwardAd() {
     if (!isAdShowing()) return false;
     const video = document.querySelector("video");
@@ -134,6 +188,7 @@
 
   function tick() {
     removeAds();
+    removeGenericAds();
     fastForwardAd();
   }
 

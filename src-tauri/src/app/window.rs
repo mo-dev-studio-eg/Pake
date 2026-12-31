@@ -330,13 +330,34 @@ fn is_blank_popup_url(url: &Url) -> bool {
 
 /// Host suffixes whose requests are ads by definition and answered with an
 /// empty 403 by the Windows request handler (see `build_window`).
-const AD_HOST_SUFFIXES: [&str; 6] = [
+const AD_HOST_SUFFIXES: [&str; 27] = [
     "doubleclick.net",
     "googlesyndication.com",
     "googleadservices.com",
     "adservice.google.com",
     "ads.youtube.com",
-    "ad.doubleclick.net",
+    "amazon-adsystem.com",
+    "adsrvr.org",
+    "criteo.com",
+    "criteo.net",
+    "taboola.com",
+    "outbrain.com",
+    "pubmatic.com",
+    "rubiconproject.com",
+    "openx.net",
+    "appnexus.com",
+    "adnxs.com",
+    "casalemedia.com",
+    "smartadserver.com",
+    "media.net",
+    "mgid.com",
+    "quantserve.com",
+    "adsafeprotected.com",
+    "moatads.com",
+    "lijit.com",
+    "sovrn.com",
+    "advertising.com",
+    "scorecardresearch.com",
 ];
 
 /// Whether a request (by host + path/query) is an ad request to block.
@@ -1484,7 +1505,8 @@ fn build_window(
 
     window_builder = window_builder.initialization_script(include_str!("../inject/toast.js"));
 
-    // YouTube ad blocker; the script itself no-ops off youtube.com hosts.
+    // Ad blocker: request refusal on every host, YouTube-specific DOM
+    // handling inside the script itself.
     window_builder =
         window_builder.initialization_script(include_str!("../inject/youtube_adblock.js"));
 
@@ -2469,6 +2491,12 @@ mod site_style_tests {
         assert!(is_blocked_ad_request("www.googleadservices.com", "/pagead/conversion/1"));
         assert!(is_blocked_ad_request("adservice.google.com", "/pagead/1"));
         assert!(is_blocked_ad_request("ads.youtube.com", "/"));
+        assert!(is_blocked_ad_request("s.amazon-adsystem.com", "/"));
+        assert!(is_blocked_ad_request("cdn.taboola.com", "/"));
+        assert!(is_blocked_ad_request("ads.rubiconproject.com", "/"));
+        assert!(is_blocked_ad_request("ib.adnxs.com", "/"));
+        assert!(!is_blocked_ad_request("notcriteo.com", "/"));
+        assert!(!is_blocked_ad_request("criteo.com.evil.com", "/"));
         // YouTube ad beacons on the main host are blocked by path.
         assert!(is_blocked_ad_request("www.youtube.com", "/api/stats/ads?x=1"));
         // googlevideo ad segments carry ad markers; content segments pass.
