@@ -157,6 +157,9 @@ pub fn open_tab(
     let Some(window) = app.get_webview_window(MAIN_TAB_LABEL) else {
         return Err("main window not found".to_string());
     };
+    let Some(raw_window) = app.get_window(MAIN_TAB_LABEL) else {
+        return Err("main window handle not found".to_string());
+    };
     let (label, top_offset) = {
         let mut inner = state.0.lock().unwrap_or_else(|e| e.into_inner());
         let label = format!("pake-tab-{}", inner.next_id);
@@ -176,8 +179,7 @@ pub fn open_tab(
             tracked.set_title(&label_for_title, title);
         }
     });
-    window
-        .window()
+    raw_window
         .add_child(builder, position, size)
         .map_err(|e| e.to_string())?;
     {
