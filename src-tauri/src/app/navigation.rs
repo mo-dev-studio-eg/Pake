@@ -246,10 +246,11 @@ pub fn history_step(window: &WebviewWindow, back: bool) {
 pub fn can_step_history(window: &WebviewWindow, back: bool) -> bool {
     #[cfg(windows)]
     {
-        // `with_webview` returns no value and its closure must be Send, so
-        // the answer comes back through an atomic.
-        let can = std::sync::atomic::AtomicBool::new(false);
-        let stepped = window.with_webview(|webview| {
+        // `with_webview` returns no value and its closure must be Send +
+        // 'static, so the answer comes back through a shared atomic.
+        let can = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let can_move = can.clone();
+        let stepped = window.with_webview(move |webview| {
             let controller = webview.controller();
             let value = unsafe {
                 match controller.CoreWebView2() {
@@ -265,7 +266,7 @@ pub fn can_step_history(window: &WebviewWindow, back: bool) -> bool {
                     Err(_) => false,
                 }
             };
-            can.store(value, std::sync::atomic::Ordering::SeqCst);
+            can_move.store(value, std::sync::atomic::Ordering::SeqCst);
         });
         return stepped.is_ok() && can.load(std::sync::atomic::Ordering::SeqCst);
     }

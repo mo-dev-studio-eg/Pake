@@ -155,9 +155,13 @@ mod windows_impl {
             move |_sender: windows_core::Ref<SystemMediaTransportControls>,
                   args: windows_core::Ref<SystemMediaTransportControlsButtonPressedEventArgs>|
              -> windows_core::Result<()> {
-                if let Ok(button) = args.Button() {
-                    if let Some(action) = button_action(button) {
-                        dispatch_action(&handle, action);
+                // Ref derefs to Option<T>, not T itself, so go through
+                // as_ref() (also null-safe) before calling Button().
+                if let Some(args) = args.as_ref() {
+                    if let Ok(button) = args.Button() {
+                        if let Some(action) = button_action(button) {
+                            dispatch_action(&handle, action);
+                        }
                     }
                 }
                 Ok(())
