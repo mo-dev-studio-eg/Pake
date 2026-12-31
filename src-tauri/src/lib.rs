@@ -886,6 +886,11 @@ pub fn run_app() {
             if let tauri::WindowEvent::Focused(true) = _event {
                 if _window.label() == "pake" {
                     app::invoke::resync_title_unread_badge(_window.app_handle());
+                    // Taskbar thumbnail buttons do not reliably survive
+                    // Explorer restarts; re-apply the last media state when
+                    // the window comes back to the foreground.
+                    #[cfg(target_os = "windows")]
+                    app::media_controls::reapply_thumb_buttons(_window.app_handle());
                 }
                 // Explorer gives a hidden window its taskbar button back when it
                 // shows again, so a popover takes it off on every show.

@@ -105,8 +105,15 @@
   });
   // Handlers and metadata usually arrive after load (player widgets mount
   // late), and playback flips without any DOM mutation we can see.
+  let polls = 0;
   setInterval(() => {
-    if (!document.hidden) scheduleSend();
+    if (document.hidden) return;
+    polls += 1;
+    // Heartbeat: the native side re-applies thumbnail buttons on every
+    // report, and Explorer does not always keep them. Force a resend every
+    // ~5s even when the snapshot is unchanged.
+    if (polls % 5 === 0) lastSent = "";
+    scheduleSend();
   }, 1000);
   scheduleSend();
 })();

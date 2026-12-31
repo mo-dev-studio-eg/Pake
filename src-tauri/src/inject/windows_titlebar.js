@@ -496,7 +496,9 @@
       maximizeButton.title = restore ? "Restore" : "Maximize";
       maximizeButton.setAttribute("aria-label", maximizeButton.title);
     }
-    if (titleEl) titleEl.textContent = document.title || "";
+    // In merged mode the centered app name would sit over the site's own
+    // header content; the site header already says where you are.
+    if (titleEl && !merged) titleEl.textContent = document.title || "";
     if (shown) {
       paintBar();
       adjustSiteHeaders();

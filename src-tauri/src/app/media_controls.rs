@@ -167,7 +167,7 @@ mod windows_impl {
                 Ok(())
             },
         );
-        let accepted = unsafe { controls.ButtonPressed(&handler) };
+        let accepted = controls.ButtonPressed(&handler);
         if accepted.is_err() {
             return None;
         }
@@ -209,6 +209,41 @@ mod windows_impl {
         Next,
     }
 
+    impl Glyph {
+        fn key(self) -> u8 {
+            match self {
+                Glyph::Previous => 0,
+                Glyph::Play => 1,
+                Glyph::Pause => 2,
+                Glyph::Next => 3,
+            }
+        }
+    }
+
+    // One HICON per glyph for the process lifetime, never destroyed: the
+    // thumbnail buttons are re-applied on every state change, and handing
+    // the shell a destroyed handle made its icons vanish intermittently.
+    static ICON_CACHE: OnceLock<Mutex<std::collections::HashMap<u8, HICON>>> = OnceLock::new();
+    static LAST_STATE: OnceLock<Mutex<Option<MediaState>>> = OnceLock::new();
+
+    fn last_state_slot() -> &'static Mutex<Option<MediaState>> {
+        LAST_STATE.get_or_init(|| Mutex::new(None))
+    }
+
+    fn cached_media_icon(glyph: Glyph) -> Option<HICON> {
+        let cache = ICON_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some(icon) = guard.get(&glyph.key()) {
+                return Some(*icon);
+            }
+        }
+        let icon = create_media_hicon(glyph)?;
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(glyph.key(), icon);
+        }
+        Some(icon)
+    }
+
     fn glyph_pixel(glyph: Glyph, x: usize, y: usize) -> bool {
         // 32x32 canvas. `half` is the triangle half-width on this row: 0 at
         // the top/bottom corners, widest at the vertical middle.
@@ -236,6 +271,7 @@ mod windows_impl {
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, ICONINFO};
 
+        #[allow(non_upper_case_globals)]
         const size: usize = MEDIA_ICON_SIZE;
         let mut bgra = vec![0u8; size * size * 4];
         for y in 0..size {
@@ -317,7 +353,7 @@ mod windows_impl {
     }
 
     fn thumb_button(id: u32, glyph: Glyph, tip_text: &str, enabled: bool) -> Option<THUMBBUTTON> {
-        let icon = create_media_hicon(glyph)?;
+        let icon = cached_media_icon(glyph)?;
         Some(THUMBBUTTON {
             dwMask: THUMBBUTTONMASK(THB_ICON.0 | THB_TOOLTIP.0 | THB_FLAGS.0),
             iId: id,
@@ -356,19 +392,6 @@ mod windows_impl {
             buttons.push(button);
         }
         buttons
-    }
-
-    fn destroy_thumb_icons(buttons: &[THUMBBUTTON]) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
-        for button in buttons {
-            if !button.hIcon.0.is_null() {
-                // SAFETY: the icon was created by create_media_hicon for this
-                // button and has not been handed to the shell yet.
-                unsafe {
-                    let _ = DestroyIcon(button.hIcon.0);
-                }
-            }
-        }
     }
 
     unsafe extern "system" fn pake_window_proc(
@@ -420,7 +443,7 @@ mod windows_impl {
         // message can arrive through the new one, and the new procedure only
         // intercepts our own thumbnail command codes.
         let previous = unsafe {
-            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, pake_window_proc as isize)
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, pake_window_proc as *const () as isize)
         };
         if previous == 0 {
             THUMB_INSTALLED.store(false, Ordering::SeqCst);
@@ -452,38 +475,87 @@ mod windows_impl {
             };
             let hwnd = HWND(raw_hwnd.0);
             let _ = APP_HANDLE.set(app.clone());
+            if let Ok(mut slot) = last_state_slot().lock() {
+                *slot = Some(state.clone());
+            }
             ensure_thumb_subclass(hwnd);
             if let Some(controls) = ensure_smtc(&app, hwnd) {
                 update_smtc(&controls, &state);
             }
-            if let Some(taskbar) = taskbar_list() {
-                let buttons = thumb_buttons(&state);
-                if !buttons.is_empty() {
-                    let result = if THUMB_ADDED.load(Ordering::SeqCst) {
-                        unsafe { taskbar.ThumbBarUpdateButtons(hwnd, &buttons) }
-                    } else {
-                        let added = unsafe { taskbar.ThumbBarAddButtons(hwnd, &buttons) };
-                        if added.is_ok() {
-                            THUMB_ADDED.store(true, Ordering::SeqCst);
-                        }
-                        added
-                    };
-                    if result.is_err() && THUMB_ADDED.load(Ordering::SeqCst) {
-                        let _ = unsafe { taskbar.ThumbBarAddButtons(hwnd, &buttons) };
-                    }
-                    destroy_thumb_icons(&buttons);
-                }
-            }
+            apply_thumbbar(hwnd, &state);
         });
         let _ = dispatched;
+    }
+
+    fn apply_thumbbar(hwnd: HWND, state: &MediaState) {
+        let Some(taskbar) = taskbar_list() else {
+            return;
+        };
+        let buttons = thumb_buttons(state);
+        if buttons.is_empty() {
+            return;
+        }
+        let result = if THUMB_ADDED.load(Ordering::SeqCst) {
+            unsafe { taskbar.ThumbBarUpdateButtons(hwnd, &buttons) }
+        } else {
+            let added = unsafe { taskbar.ThumbBarAddButtons(hwnd, &buttons) };
+            if added.is_ok() {
+                THUMB_ADDED.store(true, Ordering::SeqCst);
+            }
+            added
+        };
+        if result.is_err() {
+            // Explorer may have dropped the buttons (restart, re-creation);
+            // re-add instead of trusting THUMB_ADDED.
+            if unsafe { taskbar.ThumbBarAddButtons(hwnd, &buttons) }.is_ok() {
+                THUMB_ADDED.store(true, Ordering::SeqCst);
+            } else {
+                THUMB_ADDED.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Re-apply the last reported state to both surfaces. Called when the
+    /// main window gains focus: the taskbar thumbnail buttons are not
+    /// guaranteed to survive Explorer restarts or window recreation, and
+    /// the page only re-sends on state changes.
+    pub fn reapply_thumb_buttons(app: &AppHandle) {
+        let state = last_state_slot()
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let Some(state) = state else {
+            return;
+        };
+        let window = app
+            .get_webview_window("pake")
+            .or_else(|| app.webview_windows().values().next().cloned());
+        let Some(window) = window else {
+            return;
+        };
+        let app = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Ok(raw_hwnd) = window.hwnd() else {
+                return;
+            };
+            let hwnd = HWND(raw_hwnd.0);
+            ensure_thumb_subclass(hwnd);
+            if let Some(controls) = ensure_smtc(&app, hwnd) {
+                update_smtc(&controls, &state);
+            }
+            apply_thumbbar(hwnd, &state);
+        });
     }
 }
 
 #[cfg(target_os = "windows")]
-pub use windows_impl::set_media_state;
+pub use windows_impl::{reapply_thumb_buttons, set_media_state};
 
 #[cfg(not(target_os = "windows"))]
 pub fn set_media_state(_window: &tauri::WebviewWindow, _state: MediaState) {}
+
+#[cfg(not(target_os = "windows"))]
+pub fn reapply_thumb_buttons(_app: &tauri::AppHandle) {}
 
 #[cfg(test)]
 mod tests {

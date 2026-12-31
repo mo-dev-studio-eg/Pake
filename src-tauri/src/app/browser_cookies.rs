@@ -230,27 +230,6 @@ mod windows_impl {
         result
     }
 
-    fn read_firefox_family(
-        app_domain: Option<&str>,
-    ) -> Vec<(String, Result<Vec<BrowserCookie>, String>)> {
-        let roots = firefox_roots();
-        if roots.is_empty() {
-            return vec![(
-                "Firefox-family".to_string(),
-                Err("not found (Firefox, Zen, LibreWolf, Floorp, Waterfox, Pale Moon, SeaMonkey, Mercury, Nightly)".to_string()),
-            )];
-        }
-        roots
-            .into_iter()
-            .map(|(label, root)| {
-                (
-                    label.to_string(),
-                    read_firefox_store(label, &root, app_domain),
-                )
-            })
-            .collect()
-    }
-
     fn firefox_profile_path(firefox_dir: &Path, ini: &str) -> Option<PathBuf> {
         let mut default_path: Option<PathBuf> = None;
         let mut first_path: Option<PathBuf> = None;
@@ -602,59 +581,6 @@ mod windows_impl {
         applied
     }
 
-    /// Read every installed browser's store for this app's domain and inject
-    /// the matches into the app window's profile.
-    pub fn sync_now(window: &WebviewWindow, app_domain: Option<&str>) -> SyncReport {
-        let mut report = SyncReport::default();
-        let mut all: Vec<BrowserCookie> = Vec::new();
-
-        for (label, result) in read_firefox_family(app_domain) {
-            match result {
-                Ok(mut found) => {
-                    report
-                        .lines
-                        .push(format!("{label}: {} cookies", found.len()));
-                    all.append(&mut found);
-                }
-                Err(err) => report.lines.push(format!("{label}: {err}")),
-            }
-        }
-
-        for browser in chromium_browsers() {
-            match read_chromium(&browser, app_domain) {
-                Ok(mut found) => {
-                    report
-                        .lines
-                        .push(format!("{}: {} cookies", browser.label, found.len()));
-                    all.append(&mut found);
-                }
-                Err(err) => report.lines.push(format!("{}: {err}", browser.label)),
-            }
-        }
-        if chromium_browsers().is_empty() {
-            report
-                .lines
-                .push("Chromium browsers: not found".to_string());
-        }
-
-        // Several Firefox-family browsers can share one profile layout; drop
-        // exact duplicates so the toast count matches what is injected.
-        let mut seen = std::collections::HashSet::new();
-        all.retain(|cookie| {
-            seen.insert((
-                cookie.name.clone(),
-                cookie.domain.clone(),
-                cookie.path.clone(),
-            ))
-        });
-
-        report.imported = apply_cookies(window, &all);
-        if report.imported > 0 {
-            crate::app::navigation::reload_window(window);
-        }
-        report
-    }
-
     /// Supported browsers actually present on this device, in detection
     /// order. The picker window offers exactly these.
     pub fn detected_browsers() -> Vec<super::DetectedBrowser> {
@@ -787,15 +713,7 @@ mod windows_impl {
 }
 
 #[cfg(target_os = "windows")]
-pub use windows_impl::{open_picker, sync_from_source, sync_now};
-
-#[cfg(not(target_os = "windows"))]
-pub fn sync_now(_window: &tauri::WebviewWindow, _app_domain: Option<&str>) -> SyncReport {
-    SyncReport {
-        imported: 0,
-        lines: vec!["Cookie sync is available on Windows only".to_string()],
-    }
-}
+pub use windows_impl::{open_picker, sync_from_source};
 
 #[cfg(not(target_os = "windows"))]
 pub fn sync_from_source(
@@ -803,7 +721,10 @@ pub fn sync_from_source(
     _source: &str,
     _app_domain: Option<&str>,
 ) -> SyncReport {
-    sync_now(_window, _app_domain)
+    SyncReport {
+        imported: 0,
+        lines: vec!["Cookie sync is available on Windows only".to_string()],
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
