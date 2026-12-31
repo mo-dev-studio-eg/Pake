@@ -295,14 +295,39 @@
   }
 
   function siteHeaderElement() {
-    const candidates = document.querySelectorAll(
-      "ytmusic-header, #header, ytd-masthead, #masthead-container",
-    );
-    for (const el of candidates) {
+    // Most reliable anchor: the search input lives inside the header band,
+    // so walk up from it to the widest ancestor still pinned to the top.
+    let el =
+      document.querySelector("input#search, input[name='search_query'], #search-input input") ||
+      null;
+    while (el && el !== document.body) {
       const rect = el.getBoundingClientRect();
-      if (rect.height >= 40 && rect.height <= 96 && rect.top < 10) return el;
+      if (rect.top < 10 && rect.height >= 40 && rect.height <= 96) return el;
+      el = el.parentElement;
+    }
+    const candidates = document.querySelectorAll(
+      "ytmusic-header, ytmusic-nav-bar, #header, ytd-masthead, #masthead-container, header",
+    );
+    for (const candidate of candidates) {
+      const rect = candidate.getBoundingClientRect();
+      if (rect.height >= 40 && rect.height <= 96 && rect.top < 10) return candidate;
     }
     return null;
+  }
+
+  // The merged bar is transparent, so glyph color must come from the site
+  // header's own painted background, not the OS theme: dark glyphs on a
+  // dark header (or vice versa) are invisible.
+  function applyMergedForeground(header) {
+    let el = header;
+    while (el && el !== document.body) {
+      const color = toRgb(window.getComputedStyle(el).backgroundColor);
+      if (color) {
+        bar.style.color = foregroundForColor(color);
+        return;
+      }
+      el = el.parentElement;
+    }
   }
 
   // Reserve physical room for our button groups inside the site header:
@@ -328,6 +353,7 @@
     const original = mergedOriginals.get(header);
     header.style.paddingLeft = `${Math.max(original.computedLeft, 84)}px`;
     header.style.paddingRight = `${Math.max(original.computedRight, 150)}px`;
+    applyMergedForeground(header);
   }
 
   function restoreMergedInsets() {
