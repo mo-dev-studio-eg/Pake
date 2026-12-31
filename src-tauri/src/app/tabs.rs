@@ -70,7 +70,7 @@ fn content_rect(
     top_offset: f64,
 ) -> (tauri::LogicalPosition<f64>, tauri::LogicalSize<f64>) {
     let size = window.inner_size().unwrap_or_default();
-    let scale = window.scale_factor();
+    let scale = window.scale_factor().unwrap_or(1.0);
     let width = f64::from(size.width) / scale;
     let height = f64::from(size.height) / scale;
     let y = top_offset + TAB_STRIP_HEIGHT;
