@@ -24,6 +24,37 @@
     "#related .ad-slot-renderer",
   ];
 
+  const AD_HOST_SUFFIXES = [
+    "doubleclick.net",
+    "googlesyndication.com",
+    "googleadservices.com",
+    "adservice.google.com",
+    "ads.youtube.com",
+  ];
+
+  function isAdUrl(input) {
+    try {
+      const raw =
+        typeof input === "string" ? input : input?.url || String(input || "");
+      const url = new URL(raw, window.location.href);
+      const host = url.hostname.toLowerCase();
+      if (AD_HOST_SUFFIXES.some((s) => host === s || host.endsWith("." + s))) return true;
+      if (host.endsWith("googlevideo.com")) {
+        return (
+          url.search.includes("adformat=") ||
+          url.search.includes("&adcid=") ||
+          url.pathname.includes("/ad/")
+        );
+      }
+      if (host.endsWith("youtube.com")) {
+        return url.pathname.startsWith("/api/stats/ads");
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function isAdShowing(doc) {
     const root = doc || document;
     if (root.documentElement?.classList?.contains("ad-showing")) return true;
@@ -34,12 +65,42 @@
 
   // Exposed for unit tests; the guards below are the only other consumer.
   Object.defineProperty(window, "__PAKE_YT_ADBLOCK__", {
-    value: Object.freeze({ FAST_RATE, AD_SELECTORS, isYouTubeHost, isAdShowing }),
+    value: Object.freeze({ FAST_RATE, AD_SELECTORS, isYouTubeHost, isAdShowing, isAdUrl }),
     configurable: true,
   });
 
   if (window.top && window.top !== window) return;
   if (!isYouTubeHost(window.location?.hostname)) return;
+
+  // Network layer inside the page: refuse ad-host requests before they are
+  // sent. The native request handler blocks the same hosts at the engine
+  // level; this covers fetch/XHR beacons the page issues itself.
+  const originalFetch = window.fetch;
+  if (typeof originalFetch === "function") {
+    window.fetch = function (input, init) {
+      if (isAdUrl(input)) {
+        return Promise.reject(new TypeError("Blocked ad request"));
+      }
+      return originalFetch.call(window, input, init);
+    };
+  }
+  if (typeof XMLHttpRequest === "function") {
+    const originalOpen = XMLHttpRequest.prototype.open;
+    const originalSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      this.__pakeAdBlockUrl = url;
+      return originalOpen.call(this, method, url, ...rest);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      if (isAdUrl(this.__pakeAdBlockUrl)) {
+        try {
+          this.abort();
+        } catch (_) {}
+        return;
+      }
+      return originalSend.call(this, body);
+    };
+  }
 
   function removeAds() {
     document.querySelectorAll(AD_SELECTORS.join(",")).forEach((el) => {

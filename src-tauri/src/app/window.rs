@@ -328,6 +328,39 @@ fn is_blank_popup_url(url: &Url) -> bool {
     url.scheme() == "about" && url.path() == "blank"
 }
 
+/// Host suffixes whose requests are ads by definition and answered with an
+/// empty 403 by the Windows request handler (see `build_window`).
+const AD_HOST_SUFFIXES: [&str; 6] = [
+    "doubleclick.net",
+    "googlesyndication.com",
+    "googleadservices.com",
+    "adservice.google.com",
+    "ads.youtube.com",
+    "ad.doubleclick.net",
+];
+
+/// Whether a request (by host + path/query) is an ad request to block.
+/// googlevideo serves both content and ads, so only its clearly-marked ad
+/// segment URLs are blocked; everything else passes through untouched.
+fn is_blocked_ad_request(host: &str, path_and_query: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    if AD_HOST_SUFFIXES
+        .iter()
+        .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+    {
+        return true;
+    }
+    if host == "youtube.com" || host.ends_with(".youtube.com") {
+        return path_and_query.starts_with("/api/stats/ads");
+    }
+    if host.ends_with("googlevideo.com") {
+        return path_and_query.contains("adformat=")
+            || path_and_query.contains("&adcid=")
+            || path_and_query.contains("/ad/");
+    }
+    false
+}
+
 /// The address a popup's web view is built with. WKWebView and WebView2 load
 /// a popup's address themselves into the web view they are handed, as the
 /// popup's first navigation; given the address as well, Wry loads it a second
@@ -1833,6 +1866,27 @@ fn build_window(
 
     window_builder = window_builder.on_navigation(|_| true);
 
+    // Network-level ad blocking (Windows): answer ad-host requests with an
+    // empty 403 instead of letting them reach the network. This is the
+    // layer the injected script cannot provide — in-stream ads arrive as
+    // media segment requests, not DOM nodes.
+    #[cfg(target_os = "windows")]
+    {
+        window_builder = window_builder.on_web_resource_request(|request, response| {
+            let uri = request.uri();
+            let host = uri.host().unwrap_or_default();
+            let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or_default();
+            if is_blocked_ad_request(host, path_and_query) {
+                if let Ok(blocked) = tauri::http::Response::builder()
+                    .status(tauri::http::StatusCode::FORBIDDEN)
+                    .body(std::borrow::Cow::Borrowed(&[][..]))
+                {
+                    *response = blocked;
+                }
+            }
+        });
+    }
+
     let window = window_builder.build()?;
 
     // Re-assert the frameless state on the live window. The builder already
@@ -2364,7 +2418,7 @@ fn page_config(
 
 #[cfg(test)]
 mod site_style_tests {
-    use super::page_config;
+    use super::{is_blocked_ad_request, page_config};
     use crate::app::config::PakeConfig;
 
     #[test]
@@ -2405,6 +2459,32 @@ mod site_style_tests {
         let popup: serde_json::Value =
             serde_json::from_str(&page_config(&window, true, true, false)).unwrap();
         assert_eq!(popup["page_popup"], true);
+    }
+
+    #[test]
+    fn ad_requests_block_ad_hosts_but_not_content() {
+        // Ad hosts and their subdomains are blocked.
+        assert!(is_blocked_ad_request("googleads.g.doubleclick.net", "/x"));
+        assert!(is_blocked_ad_request("tpc.googlesyndication.com", "/pagead/viewthrough"));
+        assert!(is_blocked_ad_request("www.googleadservices.com", "/pagead/conversion/1"));
+        assert!(is_blocked_ad_request("adservice.google.com", "/pagead/1"));
+        assert!(is_blocked_ad_request("ads.youtube.com", "/"));
+        // YouTube ad beacons on the main host are blocked by path.
+        assert!(is_blocked_ad_request("www.youtube.com", "/api/stats/ads?x=1"));
+        // googlevideo ad segments carry ad markers; content segments pass.
+        assert!(is_blocked_ad_request(
+            "rr1---sn.googlevideo.com",
+            "/videoplayback?expire=1&adformat=3"
+        ));
+        assert!(!is_blocked_ad_request(
+            "rr1---sn.googlevideo.com",
+            "/videoplayback?expire=1&itag=140"
+        ));
+        // Ordinary pages and lookalike hosts pass.
+        assert!(!is_blocked_ad_request("www.youtube.com", "/watch?v=abc"));
+        assert!(!is_blocked_ad_request("music.youtube.com", "/youtubei/v1/player"));
+        assert!(!is_blocked_ad_request("notdoubleclick.net", "/"));
+        assert!(!is_blocked_ad_request("doubleclick.net.evil.com", "/"));
     }
 
     #[test]

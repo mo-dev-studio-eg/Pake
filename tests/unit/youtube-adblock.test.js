@@ -24,6 +24,7 @@ function loadAdblock({ hostname = "music.youtube.com", adShowing = true, withVid
   const window = { location: { hostname } };
   window.top = window;
   const context = {
+    URL,
     window,
     document: {
       readyState: "complete",
@@ -81,6 +82,18 @@ describe("YouTube adblock helpers", () => {
     expect(helpers.isYouTubeHost("notyoutube.com")).toBe(false);
     expect(helpers.isYouTubeHost("youtube.com.evil.com")).toBe(false);
     expect(helpers.AD_SELECTORS.length).toBeGreaterThan(5);
+  });
+
+  it("classifies ad URLs for network blocking and passes content", () => {
+    const { helpers } = loadAdblock();
+    expect(helpers.isAdUrl("https://googleads.g.doubleclick.net/pagead/id")).toBe(true);
+    expect(helpers.isAdUrl("https://www.googleadservices.com/pagead/conversion/1")).toBe(true);
+    expect(helpers.isAdUrl("https://www.youtube.com/api/stats/ads?x=1")).toBe(true);
+    expect(helpers.isAdUrl("https://rr1.googlevideo.com/videoplayback?adformat=3")).toBe(true);
+    expect(helpers.isAdUrl("https://rr1.googlevideo.com/videoplayback?itag=140")).toBe(false);
+    expect(helpers.isAdUrl("https://music.youtube.com/youtubei/v1/player")).toBe(false);
+    expect(helpers.isAdUrl("https://example.com/?adformat=1")).toBe(false);
+    expect(helpers.isAdUrl("not a url")).toBe(false);
   });
 
   it("fast-forwards and mutes the video while an ad plays", () => {
