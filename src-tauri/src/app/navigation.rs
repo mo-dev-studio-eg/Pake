@@ -246,14 +246,19 @@ pub fn history_step(window: &WebviewWindow, back: bool) {
 pub fn can_step_history(window: &WebviewWindow, back: bool) -> bool {
     #[cfg(windows)]
     {
-        let stepped = window.with_webview(move |webview| {
+        let stepped = window.with_webview(move |webview| -> bool {
             let controller = webview.controller();
             unsafe {
-                if let Ok(core) = controller.CoreWebView2() {
-                    let result = if back { core.CanGoBack() } else { core.CanGoForward() };
-                    return result.unwrap_or(false);
-                }
-                false
+                let Ok(core) = controller.CoreWebView2() else {
+                    return false;
+                };
+                let mut can = windows_core::BOOL::default();
+                let result = if back {
+                    core.CanGoBack(&mut can)
+                } else {
+                    core.CanGoForward(&mut can)
+                };
+                result.is_ok() && can.as_bool()
             }
         });
         return stepped.unwrap_or(false);

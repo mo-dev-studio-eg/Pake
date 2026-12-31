@@ -54,6 +54,8 @@ struct TrayLabels {
     always_on_top: &'static str,
     extensions: &'static str,
     clear_cache_restart: &'static str,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    sync_cookies: &'static str,
     quit: &'static str,
 }
 
@@ -67,6 +69,7 @@ impl TrayLabels {
                 always_on_top: "Always on Top",
                 extensions: "Extensions",
                 clear_cache_restart: "Clear Cache & Restart…",
+                sync_cookies: "Sync Cookies from Browser…",
                 quit: "Quit",
             },
             UiLanguage::SimplifiedChinese => TrayLabels {
@@ -76,6 +79,7 @@ impl TrayLabels {
                 always_on_top: "窗口置顶",
                 extensions: "扩展",
                 clear_cache_restart: "清除缓存并重启…",
+                sync_cookies: "从浏览器同步 Cookie…",
                 quit: "退出",
             },
             UiLanguage::TraditionalChinese => TrayLabels {
@@ -85,6 +89,7 @@ impl TrayLabels {
                 always_on_top: "視窗置頂",
                 extensions: "擴充功能",
                 clear_cache_restart: "清除快取並重新啟動…",
+                sync_cookies: "從瀏覽器同步 Cookie…",
                 quit: "結束",
             },
             UiLanguage::German => TrayLabels {
@@ -94,6 +99,7 @@ impl TrayLabels {
                 always_on_top: "Immer im Vordergrund",
                 extensions: "Erweiterungen",
                 clear_cache_restart: "Cache leeren und neu starten…",
+                sync_cookies: "Cookies vom Browser synchronisieren…",
                 quit: "Beenden",
             },
             UiLanguage::French => TrayLabels {
@@ -103,10 +109,44 @@ impl TrayLabels {
                 always_on_top: "Toujours au premier plan",
                 extensions: "Extensions",
                 clear_cache_restart: "Vider le cache et redémarrer…",
+                sync_cookies: "Synchroniser les cookies du navigateur…",
                 quit: "Quitter",
             },
         }
     }
+}
+
+/// Tray button: pull this app's cookies out of the installed browsers and
+/// inject them into the app profile. The click is the consent; nothing is
+/// read at startup. Windows only, like the tray item that calls it.
+#[cfg(target_os = "windows")]
+fn sync_browser_cookies(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Some(window) = app
+        .get_webview_window("pake")
+        .or_else(|| app.webview_windows().values().next().cloned())
+    else {
+        return;
+    };
+    let app_domain = app
+        .try_state::<crate::app::window::MultiWindowState>()
+        .and_then(|state| state.pake_config.windows.first().map(|w| w.url.clone()))
+        .and_then(|url| tauri::Url::parse(&url).ok())
+        .and_then(|url| {
+            url.domain()
+                .and_then(psl::domain_str)
+                .map(str::to_string)
+                .or_else(|| url.host_str().map(str::to_string))
+        })
+        .filter(|domain| !domain.is_empty());
+    let report = crate::app::browser_cookies::sync_now(&window, app_domain.as_deref());
+    let mut message = format!("Browser cookies: {} imported", report.imported);
+    if !report.lines.is_empty() {
+        message.push_str(" - ");
+        message.push_str(&report.lines.join("; "));
+    }
+    let message = message.replace('"', " ").replace('\\', " ");
+    crate::util::show_toast(&window, &message);
 }
 
 /// Computes the top-left position centering a menu-bar companion window
@@ -706,6 +746,9 @@ pub fn set_system_tray(
         let clear_cache =
             MenuItemBuilder::with_id("tray_clear_cache_restart", labels.clear_cache_restart)
                 .build(app)?;
+        #[cfg(target_os = "windows")]
+        let sync_cookies =
+            MenuItemBuilder::with_id("tray_sync_cookies", labels.sync_cookies).build(app)?;
         let sep_first = PredefinedMenuItem::separator(app)?;
         let sep_last = PredefinedMenuItem::separator(app)?;
 
@@ -737,6 +780,10 @@ pub fn set_system_tray(
         #[cfg(target_os = "windows")]
         if let Some(submenu) = &extensions_submenu {
             builder = builder.item(submenu);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            builder = builder.item(&sync_cookies);
         }
         let built = builder.items(&[&clear_cache, &sep_last, &quit]).build()?;
         (built, Some(always_on_top))
@@ -806,6 +853,10 @@ pub fn set_system_tray(
                 }
                 "tray_clear_cache_restart" => {
                     confirm_clear_cache_and_restart(app);
+                }
+                #[cfg(target_os = "windows")]
+                "tray_sync_cookies" => {
+                    sync_browser_cookies(app);
                 }
                 "quit" => {
                     let flags = if is_popover {

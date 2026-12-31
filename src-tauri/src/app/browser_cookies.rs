@@ -1,0 +1,565 @@
+//! One-click browser cookie sync for the Windows tray menu.
+//!
+//! The user presses the button; we read the cookie stores of installed
+//! browsers, keep only the cookies for this app's registrable domain, and
+//! inject them into the app's own webview profile so the page opens already
+//! signed in. Nothing runs at startup and nothing is read silently: the
+//! click is the consent.
+//!
+//! Firefox stores cookies unencrypted in `cookies.sqlite`. Chromium browsers
+//! encrypt theirs: pre-v20 profiles decrypt with a DPAPI-protected AES key
+//! from `Local State`, while current Chrome/Edge (App-Bound Encryption, v20)
+//! can only be decrypted by the browser process itself, so those surface a
+//! clear "protected" message instead of a fake success.
+
+/// One cookie read from a browser store, ready to hand to the webview.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BrowserCookie {
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    pub path: String,
+    /// Unix seconds; 0 means a session cookie.
+    pub expires_unix: i64,
+    pub http_only: bool,
+    pub secure: bool,
+    /// `Lax` / `Strict` / `None` when the source store records one.
+    pub same_site: Option<String>,
+}
+
+/// Outcome of one sync press: cookies applied plus one human line per
+/// browser tried (plain text for the page toast; never cookie values).
+#[derive(Clone, Debug, Default)]
+pub struct SyncReport {
+    pub imported: usize,
+    pub lines: Vec<String>,
+}
+
+pub fn normalize_domain(domain: &str) -> String {
+    domain.trim().trim_start_matches('.').to_ascii_lowercase()
+}
+
+/// Whether a cookie found in another browser's store belongs to this app:
+/// its domain is the app's registrable domain or a parent of the app host.
+pub fn cookie_matches_domain(cookie_domain: &str, app_domain: Option<&str>) -> bool {
+    let cookie_domain = normalize_domain(cookie_domain);
+    if cookie_domain.is_empty() {
+        return false;
+    }
+    match app_domain.map(normalize_domain).filter(|d| !d.is_empty()) {
+        Some(app) => app == cookie_domain || app.ends_with(&format!(".{cookie_domain}")),
+        None => false,
+    }
+}
+
+pub fn is_expired(expires_unix: i64, now_unix: i64) -> bool {
+    expires_unix != 0 && expires_unix <= now_unix
+}
+
+/// Chromium stores expiry as microseconds since 1601-01-01.
+pub fn chrome_expiry_to_unix(expires_utc_us: i64) -> i64 {
+    if expires_utc_us <= 0 {
+        return 0;
+    }
+    let unix = expires_utc_us / 1_000_000 - 11_644_473_600;
+    if unix < 0 {
+        0
+    } else {
+        unix
+    }
+}
+
+/// Current Chromium values start `v20` when App-Bound Encryption protects
+/// them; no external program can decrypt those.
+pub fn is_app_bound_value(encrypted: &[u8]) -> bool {
+    encrypted.starts_with(b"v20")
+}
+
+/// After AES-GCM decryption, newer Chromium prepends the 32-byte SHA-256 of
+/// the cookie host. Strip it when the remainder is valid UTF-8 value text.
+pub fn strip_decrypted_prefix(plain: &[u8]) -> Vec<u8> {
+    if plain.len() > 32 {
+        if let Ok(text) = std::str::from_utf8(&plain[32..]) {
+            if !text.is_empty() && text.chars().all(|c| !c.is_control()) {
+                return plain[32..].to_vec();
+            }
+        }
+    }
+    plain.to_vec()
+}
+
+#[cfg(target_os = "windows")]
+mod windows_impl {
+    use super::{
+        chrome_expiry_to_unix, cookie_matches_domain, is_app_bound_value, is_expired,
+        strip_decrypted_prefix, BrowserCookie, SyncReport,
+    };
+    use std::path::{Path, PathBuf};
+    use tauri::WebviewWindow;
+
+    fn now_unix() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+
+    fn temp_copy(source: &Path, label: &str) -> Option<PathBuf> {
+        let unique = format!(
+            "pake-cookie-sync-{}-{label}-{}",
+            std::process::id(),
+            now_unix()
+        );
+        let dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&dir).ok()?;
+        let dest = dir.join(source.file_name()?);
+        std::fs::copy(source, &dest).ok()?;
+        // SQLite WAL content lives in the sidecar; copy it alongside so the
+        // snapshot includes recently-written cookies.
+        for suffix in ["-wal", "-shm"] {
+            let side = PathBuf::from(format!("{}{suffix}", source.display()));
+            if side.exists() {
+                let _ = std::fs::copy(&side, PathBuf::from(format!("{}{suffix}", dest.display())));
+            }
+        }
+        Some(dest)
+    }
+
+    fn cleanup_copy(db_path: &Path) {
+        if let Some(dir) = db_path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    fn filter(cookies: Vec<BrowserCookie>, app_domain: Option<&str>, now: i64) -> Vec<BrowserCookie> {
+        cookies
+            .into_iter()
+            .filter(|c| {
+                !c.name.is_empty()
+                    && cookie_matches_domain(&c.domain, app_domain)
+                    && !is_expired(c.expires_unix, now)
+            })
+            .collect()
+    }
+
+    fn read_firefox(app_domain: Option<&str>) -> Result<Vec<BrowserCookie>, String> {
+        let roaming = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .ok_or("APPDATA missing")?;
+        let firefox_dir = roaming.join("Mozilla").join("Firefox");
+        let ini = std::fs::read_to_string(firefox_dir.join("profiles.ini"))
+            .map_err(|_| "Firefox not found".to_string())?;
+        let profile = firefox_profile_path(&firefox_dir, &ini)
+            .ok_or("Firefox profile not found".to_string())?;
+        let db = profile.join("cookies.sqlite");
+        if !db.exists() {
+            return Err("Firefox cookie store not found".to_string());
+        }
+        let copy = temp_copy(&db, "firefox").ok_or("Cannot copy Firefox cookie store".to_string())?;
+        let result = read_firefox_db(&copy, app_domain);
+        cleanup_copy(&copy);
+        result
+    }
+
+    fn firefox_profile_path(firefox_dir: &Path, ini: &str) -> Option<PathBuf> {
+        let mut default_path: Option<PathBuf> = None;
+        let mut first_path: Option<PathBuf> = None;
+        let mut in_install = false;
+        for line in ini.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                in_install = line.to_ascii_lowercase().contains("install");
+                continue;
+            }
+            if let Some(value) = line.strip_prefix("Default=") {
+                if in_install {
+                    default_path = Some(resolve_profile_path(firefox_dir, value.trim()));
+                }
+            } else if let Some(value) = line.strip_prefix("Path=") {
+                let resolved = resolve_profile_path(firefox_dir, value.trim());
+                if first_path.is_none() {
+                    first_path = Some(resolved);
+                }
+            }
+        }
+        default_path.or(first_path)
+    }
+
+    fn resolve_profile_path(firefox_dir: &Path, value: &str) -> PathBuf {
+        let path = PathBuf::from(value.replace('/', "\\"));
+        if path.is_absolute() {
+            path
+        } else {
+            firefox_dir.join(path)
+        }
+    }
+
+    fn read_firefox_db(db: &Path, app_domain: Option<&str>) -> Result<Vec<BrowserCookie>, String> {
+        let conn = rusqlite::Connection::open(db).map_err(|e| format!("Firefox store: {e}"))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT name, value, host, path, expiry, isHttpOnly, isSecure FROM moz_cookies",
+            )
+            .map_err(|e| format!("Firefox query: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(BrowserCookie {
+                    name: row.get::<_, String>(0)?,
+                    value: row.get::<_, String>(1)?,
+                    domain: row.get::<_, String>(2)?,
+                    path: row.get::<_, String>(3)?,
+                    expires_unix: row.get::<_, i64>(4).unwrap_or(0),
+                    http_only: row.get::<_, i64>(5).unwrap_or(0) != 0,
+                    secure: row.get::<_, i64>(6).unwrap_or(0) != 0,
+                    same_site: None,
+                })
+            })
+            .map_err(|e| format!("Firefox query: {e}"))?;
+        let mut cookies = Vec::new();
+        for row in rows {
+            match row {
+                Ok(cookie) => cookies.push(cookie),
+                Err(_) => continue,
+            }
+        }
+        Ok(filter(cookies, app_domain, now_unix()))
+    }
+
+    struct ChromiumBrowser {
+        label: &'static str,
+        user_data: PathBuf,
+    }
+
+    fn chromium_browsers() -> Vec<ChromiumBrowser> {
+        let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+            return Vec::new();
+        };
+        vec![
+            ChromiumBrowser {
+                label: "Chrome",
+                user_data: local.join("Google").join("Chrome").join("User Data"),
+            },
+            ChromiumBrowser {
+                label: "Edge",
+                user_data: local.join("Microsoft").join("Edge").join("User Data"),
+            },
+            ChromiumBrowser {
+                label: "Brave",
+                user_data: local
+                    .join("BraveSoftware")
+                    .join("Brave-Browser")
+                    .join("User Data"),
+            },
+        ]
+        .into_iter()
+        .filter(|browser| browser.user_data.exists())
+        .collect()
+    }
+
+    fn chromium_key(user_data: &Path) -> Result<Vec<u8>, String> {
+        use base64::Engine;
+        let local_state = std::fs::read_to_string(user_data.join("Local State"))
+            .map_err(|_| "Local State not found".to_string())?;
+        let value: serde_json::Value =
+            serde_json::from_str(&local_state).map_err(|_| "Local State unreadable".to_string())?;
+        let encoded = value
+            .get("os_crypt")
+            .and_then(|v| v.get("encrypted_key"))
+            .and_then(|v| v.as_str())
+            .ok_or("No DPAPI key in Local State".to_string())?;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| "Local State key is not base64".to_string())?;
+        let Some(encrypted) = raw.strip_prefix(b"DPAPI") else {
+            return Err("Local State key has unexpected prefix".to_string());
+        };
+        dpapi_unprotect(encrypted)
+    }
+
+    fn dpapi_unprotect(encrypted: &[u8]) -> Result<Vec<u8>, String> {
+        use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+        let input = CRYPT_INTEGER_BLOB {
+            cb: encrypted.len() as u32,
+            pbData: encrypted.as_ptr() as *mut u8,
+        };
+        let mut output = CRYPT_INTEGER_BLOB::default();
+        // SAFETY: input describes the borrowed DPAPI blob bytes, which stay
+        // alive for the call; output is freed with LocalFree after copying.
+        let result = unsafe {
+            CryptUnprotectData(
+                &input,
+                None,
+                None,
+                std::ptr::null_mut(),
+                None,
+                0,
+                &mut output,
+            )
+        };
+        result.map_err(|_| "DPAPI decrypt failed".to_string())?;
+        if output.pbData.is_null() || output.cb == 0 {
+            return Err("DPAPI returned no key".to_string());
+        }
+        // SAFETY: CryptUnprotectData allocated cb bytes at pbData (freed
+        // below with LocalFree, matching its allocation contract).
+        let plain = unsafe {
+            std::slice::from_raw_parts(output.pbData, output.cb as usize).to_vec()
+        };
+        // SAFETY: pbData came from CryptUnprotectData, whose memory LocalFree
+        // releases; this runs once for this call's output.
+        unsafe {
+            let _ = windows_sys::Win32::System::Memory::LocalFree(output.pbData as *mut core::ffi::c_void);
+        }
+        Ok(plain)
+    }
+
+    fn decrypt_chromium(key: &[u8], encrypted: &[u8]) -> Result<String, String> {
+        use aes_gcm::aead::Aead;
+        use aes_gcm::{Aes256Gcm, KeyInit};
+        if is_app_bound_value(encrypted) {
+            return Err("protected by App-Bound Encryption".to_string());
+        }
+        if let Some(rest) = encrypted.strip_prefix(b"v10") {
+            if rest.len() < 12 {
+                return Err("truncated v10 value".to_string());
+            }
+            let cipher = Aes256Gcm::new_from_slice(key)
+                .map_err(|_| "invalid Chromium key length".to_string())?;
+            let plain = cipher
+                .decrypt(aes_gcm::Nonce::from_slice(&rest[..12]), &rest[12..])
+                .map_err(|_| "AES decrypt failed".to_string())?;
+            return Ok(String::from_utf8_lossy(&strip_decrypted_prefix(&plain)).into_owned());
+        }
+        // Pre-v10 profiles stored plaintext values.
+        Ok(String::from_utf8_lossy(encrypted).into_owned())
+    }
+
+    fn read_chromium(browser: &ChromiumBrowser, app_domain: Option<&str>) -> Result<Vec<BrowserCookie>, String> {
+        let key = chromium_key(&browser.user_data)?;
+        let mut profiles: Vec<PathBuf> = Vec::new();
+        for entry in std::fs::read_dir(&browser.user_data).map_err(|e| e.to_string())? {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir()
+                && (name == "Default" || name.starts_with("Profile "))
+                && path.join("Cookies").exists()
+            {
+                profiles.push(path);
+            }
+        }
+        if profiles.is_empty() {
+            return Err("no cookie store in any profile".to_string());
+        }
+        let mut cookies = Vec::new();
+        let mut protected = false;
+        for profile in profiles {
+            let db = profile.join("Cookies");
+            let Some(copy) = temp_copy(&db, "chromium") else {
+                continue;
+            };
+            let read = read_chromium_db(&copy, &key, app_domain, &mut protected);
+            cleanup_copy(&copy);
+            match read {
+                Ok(mut found) => cookies.append(&mut found),
+                Err(_) => continue,
+            }
+        }
+        if cookies.is_empty() && protected {
+            return Err("protected by App-Bound Encryption in current Chrome/Edge".to_string());
+        }
+        Ok(cookies)
+    }
+
+    fn read_chromium_db(
+        db: &Path,
+        key: &[u8],
+        app_domain: Option<&str>,
+        protected: &mut bool,
+    ) -> Result<Vec<BrowserCookie>, String> {
+        let conn = rusqlite::Connection::open(db).map_err(|e| format!("cookie store: {e}"))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT name, encrypted_value, host_key, path, expires_utc, is_httponly, is_secure, has_expires FROM cookies",
+            )
+            .map_err(|e| format!("cookie query: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Vec<u8>>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4).unwrap_or(0),
+                    row.get::<_, i64>(5).unwrap_or(0) != 0,
+                    row.get::<_, i64>(6).unwrap_or(0) != 0,
+                    row.get::<_, i64>(7).unwrap_or(0) != 0,
+                ))
+            })
+            .map_err(|e| format!("cookie query: {e}"))?;
+        let mut cookies = Vec::new();
+        for row in rows.flatten() {
+            let (name, encrypted, host, path, expires_utc, http_only, secure, has_expires) = row;
+            if !cookie_matches_domain(&host, app_domain) {
+                continue;
+            }
+            let value = match decrypt_chromium(key, &encrypted) {
+                Ok(value) => value,
+                Err(err) => {
+                    if err.contains("App-Bound") {
+                        *protected = true;
+                    }
+                    continue;
+                }
+            };
+            cookies.push(BrowserCookie {
+                name,
+                value,
+                domain: host,
+                path,
+                expires_unix: if has_expires {
+                    chrome_expiry_to_unix(expires_utc)
+                } else {
+                    0
+                },
+                http_only,
+                secure,
+                same_site: None,
+            });
+        }
+        Ok(filter(cookies, app_domain, now_unix()))
+    }
+
+    fn apply_cookies(window: &WebviewWindow, cookies: &[BrowserCookie]) -> usize {
+        let now = now_unix();
+        let mut applied = 0;
+        for cookie in cookies {
+            let mut header = format!(
+                "{}={}; Domain={}; Path={}",
+                cookie.name,
+                cookie.value,
+                cookie.domain.trim_start_matches('.'),
+                if cookie.path.is_empty() { "/" } else { &cookie.path }
+            );
+            if cookie.secure {
+                header.push_str("; Secure");
+            }
+            if cookie.http_only {
+                header.push_str("; HttpOnly");
+            }
+            if cookie.expires_unix > now {
+                header.push_str(&format!("; Max-Age={}", cookie.expires_unix - now));
+            }
+            if let Some(same_site) = &cookie.same_site {
+                header.push_str(&format!("; SameSite={same_site}"));
+            }
+            if let Ok(parsed) = tauri::webview::Cookie::parse(&header) {
+                if window.set_cookie(parsed).is_ok() {
+                    applied += 1;
+                }
+            }
+        }
+        applied
+    }
+
+    /// Read every installed browser's store for this app's domain and inject
+    /// the matches into the app window's profile.
+    pub fn sync_now(window: &WebviewWindow, app_domain: Option<&str>) -> SyncReport {
+        let mut report = SyncReport::default();
+        let mut all: Vec<BrowserCookie> = Vec::new();
+
+        match read_firefox(app_domain) {
+            Ok(mut found) => {
+                report
+                    .lines
+                    .push(format!("Firefox: {} cookies", found.len()));
+                all.append(&mut found);
+            }
+            Err(err) => report.lines.push(format!("Firefox: {err}")),
+        }
+
+        for browser in chromium_browsers() {
+            match read_chromium(&browser, app_domain) {
+                Ok(mut found) => {
+                    report
+                        .lines
+                        .push(format!("{}: {} cookies", browser.label, found.len()));
+                    all.append(&mut found);
+                }
+                Err(err) => report.lines.push(format!("{}: {err}", browser.label)),
+            }
+        }
+        if chromium_browsers().is_empty() {
+            report.lines.push("Chrome/Edge/Brave: not found".to_string());
+        }
+
+        report.imported = apply_cookies(window, &all);
+        if report.imported > 0 {
+            crate::app::navigation::reload_window(window);
+        }
+        report
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub use windows_impl::sync_now;
+
+#[cfg(not(target_os = "windows"))]
+pub fn sync_now(_window: &tauri::WebviewWindow, _app_domain: Option<&str>) -> SyncReport {
+    SyncReport {
+        imported: 0,
+        lines: vec!["Cookie sync is available on Windows only".to_string()],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domain_matching_covers_subdomain_and_parent() {
+        let app = Some("www.example.com");
+        assert!(cookie_matches_domain(".example.com", app));
+        assert!(cookie_matches_domain("example.com", app));
+        assert!(cookie_matches_domain("www.example.com", app));
+        assert!(!cookie_matches_domain("other.com", app));
+        assert!(!cookie_matches_domain("ample.com", app));
+        assert!(!cookie_matches_domain("sub.www.example.com", app));
+        assert!(!cookie_matches_domain(".example.com", None));
+        assert!(!cookie_matches_domain("", app));
+    }
+
+    #[test]
+    fn expiry_rules_treat_zero_as_session() {
+        assert!(!is_expired(0, 100));
+        assert!(is_expired(50, 100));
+        assert!(!is_expired(150, 100));
+        assert!(is_expired(100, 100));
+    }
+
+    #[test]
+    fn chrome_expiry_converts_epoch_and_clamps() {
+        // 2026-01-01T00:00:00Z in Chrome microseconds.
+        assert_eq!(chrome_expiry_to_unix(13_418_419_200_000_000), 1_767_225_600);
+        assert_eq!(chrome_expiry_to_unix(0), 0);
+        assert_eq!(chrome_expiry_to_unix(-5), 0);
+    }
+
+    #[test]
+    fn app_bound_values_are_detected_by_prefix() {
+        assert!(is_app_bound_value(b"v20abcdef"));
+        assert!(!is_app_bound_value(b"v10abcdef"));
+        assert!(!is_app_bound_value(b""));
+    }
+
+    #[test]
+    fn decrypted_prefix_strips_only_a_valid_hash() {
+        let mut plain = vec![7u8; 32];
+        plain.extend_from_slice(b"session-value");
+        assert_eq!(strip_decrypted_prefix(&plain), b"session-value".to_vec());
+        // Remainder with control bytes is not a value/prefix split.
+        let control = vec![0u8; 40];
+        assert_eq!(strip_decrypted_prefix(&control), control);
+        assert_eq!(strip_decrypted_prefix(b"short"), b"short".to_vec());
+    }
+}

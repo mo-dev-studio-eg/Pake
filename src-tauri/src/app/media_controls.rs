@@ -67,22 +67,23 @@ mod windows_impl {
     use std::sync::{Mutex, OnceLock};
     use tauri::{AppHandle, Manager, WebviewWindow};
     use windows::core::{factory, HSTRING};
+    use windows::Foundation::TypedEventHandler;
     use windows::Media::{
         MediaPlaybackAutoRepeatMode, MediaPlaybackStatus, MediaPlaybackType,
         SystemMediaTransportControls, SystemMediaTransportControlsButton,
+        SystemMediaTransportControlsButtonPressedEventArgs,
         SystemMediaTransportControlsDisplayUpdater,
     };
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
     use windows::Win32::UI::Shell::{
-        ITaskbarList3, TaskbarList, THUMBBUTTON, THUMBBUTTONFLAGS, THUMBBUTTONMASK, THB_ENABLED,
-        THB_ICON, THB_TOOLTIP, THBN_CLICKED,
+        ITaskbarList3, TaskbarList, THUMBBUTTON, THUMBBUTTONFLAGS, THUMBBUTTONMASK, THB_FLAGS,
+        THB_ICON, THB_TOOLTIP, THBN_CLICKED, THBF_DISABLED, THBF_ENABLED,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, HICON, WNDPROC, WM_COMMAND,
         GWLP_WNDPROC,
     };
-    use windows_core::Interface;
 
     pub const THUMB_PREVIOUS_ID: u32 = 1001;
     pub const THUMB_PLAY_PAUSE_ID: u32 = 1002;
@@ -145,18 +146,20 @@ mod windows_impl {
         let _ = controls.SetIsNextEnabled(true);
         let _ = controls.SetAutoRepeatMode(MediaPlaybackAutoRepeatMode::None);
         let handle = app.clone();
-        let accepted = unsafe {
-            controls.ButtonPressed(&windows::Foundation::TypedEventHandler::new(
-                move |_sender, args| {
-                    if let Ok(button) = args.Button() {
-                        if let Some(action) = button_action(button) {
-                            dispatch_action(&handle, action);
-                        }
-                    }
-                    Ok(())
-                },
-            ))
-        };
+        // Annotate the handler so the closure's argument types are pinned:
+        // without it the button enum cannot be inferred.
+        let handler: TypedEventHandler<
+            SystemMediaTransportControls,
+            SystemMediaTransportControlsButtonPressedEventArgs,
+        > = TypedEventHandler::new(move |_sender, args| {
+            if let Ok(button) = args.Button() {
+                if let Some(action) = button_action(button) {
+                    dispatch_action(&handle, action);
+                }
+            }
+            Ok(())
+        });
+        let accepted = unsafe { controls.ButtonPressed(&handler) };
         if accepted.is_err() {
             return None;
         }
@@ -225,7 +228,7 @@ mod windows_impl {
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, ICONINFO};
 
-        let size = MEDIA_ICON_SIZE;
+        const size: usize = MEDIA_ICON_SIZE;
         let mut bgra = vec![0u8; size * size * 4];
         for y in 0..size {
             for x in 0..size {
@@ -287,7 +290,7 @@ mod windows_impl {
             let hicon = CreateIconIndirect(&info);
             DeleteObject(mask_bmp);
             DeleteObject(color_bmp);
-            (!hicon.is_null()).then_some(HICON(hicon.0))
+            (!hicon.is_null()).then_some(HICON(hicon))
         }
     }
 
@@ -302,15 +305,15 @@ mod windows_impl {
     fn thumb_button(id: u32, glyph: Glyph, tip_text: &str, enabled: bool) -> Option<THUMBBUTTON> {
         let icon = create_media_hicon(glyph)?;
         Some(THUMBBUTTON {
-            dwMask: THUMBBUTTONMASK(THB_ICON.0 | THB_TOOLTIP.0 | THB_ENABLED.0),
+            dwMask: THUMBBUTTONMASK(THB_ICON.0 | THB_TOOLTIP.0 | THB_FLAGS.0),
             iId: id,
             iBitmap: 0,
             hIcon: icon,
             szTip: tooltip(tip_text),
             dwFlags: if enabled {
-                THUMBBUTTONFLAGS(0)
+                THBF_ENABLED
             } else {
-                windows::Win32::UI::Shell::THBF_DISABLED
+                THBF_DISABLED
             },
         })
     }
@@ -416,7 +419,9 @@ mod windows_impl {
         use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
         let taskbar: ITaskbarList3 =
             unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER).ok()? };
-        if taskbar.HrInit().is_err() {
+        // SAFETY: HrInit initializes the taskbar list object just created;
+        // it takes no pointers and is safe on a live COM object.
+        if unsafe { taskbar.HrInit() }.is_err() {
             return None;
         }
         Some(taskbar)
@@ -427,7 +432,7 @@ mod windows_impl {
     pub fn set_media_state(window: &WebviewWindow, state: MediaState) {
         let window = window.clone();
         let app = window.app_handle().clone();
-        let dispatched = app.run_on_main_thread(move || {
+        let dispatched = app.clone().run_on_main_thread(move || {
             let Ok(raw_hwnd) = window.hwnd() else {
                 return;
             };
