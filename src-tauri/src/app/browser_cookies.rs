@@ -41,15 +41,31 @@ pub fn normalize_domain(domain: &str) -> String {
 
 /// Whether a cookie found in another browser's store belongs to this app:
 /// its domain is the app's registrable domain or a parent of the app host.
+///
+/// Google sign-in is the special case that motivates the sync: the session
+/// cookies YouTube Music actually reads live on `.google.com`, not on
+/// `youtube.com`, so the two registrable domains are one family for this
+/// check (in both directions).
 pub fn cookie_matches_domain(cookie_domain: &str, app_domain: Option<&str>) -> bool {
     let cookie_domain = normalize_domain(cookie_domain);
     if cookie_domain.is_empty() {
         return false;
     }
-    match app_domain.map(normalize_domain).filter(|d| !d.is_empty()) {
-        Some(app) => app == cookie_domain || app.ends_with(&format!(".{cookie_domain}")),
-        None => false,
+    let Some(app) = app_domain
+        .map(normalize_domain)
+        .filter(|d| !d.is_empty())
+    else {
+        return false;
+    };
+    if app == cookie_domain || app.ends_with(&format!(".{cookie_domain}")) {
+        return true;
     }
+    const GOOGLE_FAMILY: [&str; 2] = ["google.com", "youtube.com"];
+    GOOGLE_FAMILY.contains(&app.as_str())
+        && (cookie_domain == "google.com"
+            || cookie_domain.ends_with(".google.com")
+            || cookie_domain == "youtube.com"
+            || cookie_domain.ends_with(".youtube.com"))
 }
 
 pub fn is_expired(expires_unix: i64, now_unix: i64) -> bool {
@@ -593,6 +609,15 @@ mod tests {
         assert!(!cookie_matches_domain("sub.www.example.com", app));
         assert!(!cookie_matches_domain(".example.com", None));
         assert!(!cookie_matches_domain("", app));
+        // Google sign-in: youtube.com apps need the .google.com session
+        // cookies (and vice versa), but unrelated domains still fail.
+        let music = Some("youtube.com");
+        assert!(cookie_matches_domain(".google.com", music));
+        assert!(cookie_matches_domain("accounts.google.com", Some("google.com")));
+        assert!(cookie_matches_domain(".youtube.com", Some("google.com")));
+        assert!(!cookie_matches_domain(".google.com", app));
+        assert!(!cookie_matches_domain("evilgoogle.com", music));
+        assert!(!cookie_matches_domain(".google.com.evil.com", music));
     }
 
     #[test]

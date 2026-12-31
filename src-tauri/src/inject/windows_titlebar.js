@@ -121,11 +121,13 @@
 
   function buildBar() {
     if (bar || !document.body) return;
-    // Route through styles.js so stylesheet order survives strict CSP,
-    // with the DOM style element as the fallback it uses itself.
+    // Route through styles.js so stylesheet order survives strict CSP.
+    // Also append a real style element: if the adopted-sheet path silently
+    // drops this sheet on some engine, the bar must still be laid out.
     if (typeof window.__PAKE_INJECT_STYLE__ === "function") {
       window.__PAKE_INJECT_STYLE__(CSS, "pake-windows-titlebar-style");
-    } else {
+    }
+    if (!document.getElementById("pake-windows-titlebar-style")) {
       const style = document.createElement("style");
       style.id = "pake-windows-titlebar-style";
       style.textContent = CSS;
@@ -134,6 +136,16 @@
 
     bar = document.createElement("div");
     bar.id = "pake-windows-title-bar";
+    // Critical layout inline, plus an immediate theme-aware fallback paint:
+    // until the page color is sampled the bar must not be transparent with
+    // dark glyphs on a dark page (invisible).
+    bar.style.cssText =
+      "position:fixed;top:0;left:0;right:0;height:" +
+      BAR_HEIGHT +
+      "px;display:flex;align-items:stretch;z-index:2147483647;";
+    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)")?.matches;
+    bar.style.backgroundColor = prefersDark ? "rgb(32, 32, 32)" : "rgb(243, 243, 243)";
+    bar.style.color = prefersDark ? "#f5f5f7" : "#1b1b1f";
 
     const left = document.createElement("div");
     left.className = "pake-wtb-group";
@@ -348,7 +360,23 @@
 
   function start() {
     buildBar();
-    if (!bar) return;
+    if (!bar) {
+      // Body not parsed yet: build as soon as it appears instead of giving
+      // up (document-start injection can race the parser).
+      const waitBody = new MutationObserver(() => {
+        buildBar();
+        if (bar) {
+          waitBody.disconnect();
+          finishStart();
+        }
+      });
+      waitBody.observe(document.documentElement, { childList: true });
+      return;
+    }
+    finishStart();
+  }
+
+  function finishStart() {
     shown = true;
     bar.style.display = "flex";
     document.documentElement.classList.add("pake-wtb-on");
