@@ -183,6 +183,10 @@
 
     bar = document.createElement("div");
     bar.id = "pake-windows-title-bar";
+    // Caption order is a Windows convention (nav left, captions flush right
+    // with close last) regardless of the page's own direction: an RTL page
+    // (Arabic YouTube Music) would otherwise mirror the whole flex row.
+    bar.setAttribute("dir", "ltr");
     // Critical layout inline, plus an immediate theme-aware fallback paint:
     // until the page color is sampled the bar must not be transparent with
     // dark glyphs on a dark page (invisible).
