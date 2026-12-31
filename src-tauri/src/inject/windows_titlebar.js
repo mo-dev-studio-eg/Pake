@@ -44,6 +44,14 @@
   if (!isWindows || (!marked && !unmarkedMainWindow)) return;
   if (window.top && window.top !== window) return;
 
+  // YouTube Music merge mode: instead of reserving a strip above the page,
+  // our bar goes transparent and takes the site header's own height so the
+  // logo, search box, cast button and avatar sit inside the same band as
+  // our nav/caption buttons. The header gets physical side insets for the
+  // button groups; no html padding and no fixed-header shifting apply.
+  const merged = /(^|\.)music\.youtube\.com$/.test(location.hostname);
+  const mergedOriginals = new Map();
+
   // Glyph shapes built with DOM APIs, never innerHTML: pages with a
   // Trusted Types policy (YouTube Music) block string HTML assignment and
   // the whole bar build would die on the first button.
@@ -246,6 +254,19 @@
 
     bar.append(left, dragRegion, right);
     document.body.appendChild(bar);
+
+    if (merged) {
+      bar.style.height = "64px";
+      bar.style.backgroundColor = "transparent";
+      bar.style.boxShadow = "none";
+      bar.style.pointerEvents = "none";
+      dragRegion.style.pointerEvents = "auto";
+      dragRegion.style.height = "8px";
+      dragRegion.style.alignSelf = "flex-start";
+      for (const group of bar.querySelectorAll(".pake-wtb-group")) {
+        group.style.pointerEvents = "auto";
+      }
+    }
   }
 
   function restoreShifted() {
@@ -263,12 +284,66 @@
     if (!bar || next === shown) return;
     shown = next;
     bar.style.display = next ? "flex" : "none";
-    document.documentElement.classList.toggle("pake-wtb-on", next);
+    document.documentElement.classList.toggle("pake-wtb-on", next && !merged);
     if (next) {
       adjustSiteHeaders();
+      applyMergedInsets();
     } else {
       restoreShifted();
+      restoreMergedInsets();
     }
+  }
+
+  function siteHeaderElement() {
+    const candidates = document.querySelectorAll(
+      "ytmusic-header, #header, ytd-masthead, #masthead-container",
+    );
+    for (const el of candidates) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height >= 40 && rect.height <= 96 && rect.top < 10) return el;
+    }
+    return null;
+  }
+
+  // Reserve physical room for our button groups inside the site header:
+  // nav buttons on the left, caption buttons on the right (the bar itself
+  // is dir=ltr even on RTL pages, so physical sides are the right ones).
+  function applyMergedInsets() {
+    if (!merged || !shown || !bar) return;
+    const header = siteHeaderElement();
+    if (!header) return;
+    const rect = header.getBoundingClientRect();
+    if (rect.height >= 48 && rect.height <= 96) {
+      bar.style.height = `${rect.height}px`;
+    }
+    if (!mergedOriginals.has(header)) {
+      const computed = window.getComputedStyle(header);
+      mergedOriginals.set(header, {
+        paddingLeft: header.style.paddingLeft,
+        paddingRight: header.style.paddingRight,
+        computedLeft: Number.parseFloat(computed.paddingLeft) || 0,
+        computedRight: Number.parseFloat(computed.paddingRight) || 0,
+      });
+    }
+    const original = mergedOriginals.get(header);
+    header.style.paddingLeft = `${Math.max(original.computedLeft, 84)}px`;
+    header.style.paddingRight = `${Math.max(original.computedRight, 150)}px`;
+  }
+
+  function restoreMergedInsets() {
+    for (const [header, original] of mergedOriginals) {
+      if (original.paddingLeft) {
+        header.style.setProperty("padding-left", original.paddingLeft);
+      } else {
+        header.style.removeProperty("padding-left");
+      }
+      if (original.paddingRight) {
+        header.style.setProperty("padding-right", original.paddingRight);
+      } else {
+        header.style.removeProperty("padding-right");
+      }
+    }
+    mergedOriginals.clear();
   }
 
   // Shift fixed/sticky site headers that sit under the bar down by its
@@ -276,7 +351,7 @@
   // their own threshold; both need their `top` adjusted. Original inline
   // values are restored when the bar hides (fullscreen).
   function adjustSiteHeaders() {
-    if (!shown || !document.body) return;
+    if (!shown || !document.body || merged) return;
     for (const element of shifted.keys()) {
       if (!element.isConnected) shifted.delete(element);
     }
@@ -355,7 +430,7 @@
   }
 
   function paintBar() {
-    if (!bar || !shown) return;
+    if (!bar || !shown || merged) return;
     const color = pageTopColor() || themeColor();
     if (!color) return;
     const key = `${color.red},${color.green},${color.blue}`;
@@ -384,6 +459,7 @@
     if (shown) {
       paintBar();
       adjustSiteHeaders();
+      applyMergedInsets();
     }
   }
 
@@ -430,7 +506,10 @@
   function finishStart() {
     shown = true;
     bar.style.display = "flex";
-    document.documentElement.classList.add("pake-wtb-on");
+    if (!merged) {
+      document.documentElement.classList.add("pake-wtb-on");
+    }
+    applyMergedInsets();
     syncWindowState();
     syncNavigationState();
 
