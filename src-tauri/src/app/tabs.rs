@@ -177,6 +177,7 @@ pub fn open_tab(
         }
     });
     window
+        .window()
         .add_child(builder, position, size)
         .map_err(|e| e.to_string())?;
     {
