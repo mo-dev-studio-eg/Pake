@@ -223,7 +223,10 @@ mod windows_impl {
     // One HICON per glyph for the process lifetime, never destroyed: the
     // thumbnail buttons are re-applied on every state change, and handing
     // the shell a destroyed handle made its icons vanish intermittently.
-    static ICON_CACHE: OnceLock<Mutex<std::collections::HashMap<u8, HICON>>> = OnceLock::new();
+    // Handles are stored as addresses because HICON (*mut c_void) is not
+    // Send; the cache mutex serializes access and handles are only handed
+    // to the shell from the main-thread apply paths.
+    static ICON_CACHE: OnceLock<Mutex<std::collections::HashMap<u8, usize>>> = OnceLock::new();
     static LAST_STATE: OnceLock<Mutex<Option<MediaState>>> = OnceLock::new();
 
     fn last_state_slot() -> &'static Mutex<Option<MediaState>> {
@@ -233,13 +236,13 @@ mod windows_impl {
     fn cached_media_icon(glyph: Glyph) -> Option<HICON> {
         let cache = ICON_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
         if let Ok(guard) = cache.lock() {
-            if let Some(icon) = guard.get(&glyph.key()) {
-                return Some(*icon);
+            if let Some(address) = guard.get(&glyph.key()) {
+                return Some(HICON(*address as *mut core::ffi::c_void));
             }
         }
         let icon = create_media_hicon(glyph)?;
         if let Ok(mut guard) = cache.lock() {
-            guard.insert(glyph.key(), icon);
+            guard.insert(glyph.key(), icon.0 as usize);
         }
         Some(icon)
     }
@@ -534,7 +537,7 @@ mod windows_impl {
             return;
         };
         let app = app.clone();
-        let _ = app.run_on_main_thread(move || {
+        let _ = app.clone().run_on_main_thread(move || {
             let Ok(raw_hwnd) = window.hwnd() else {
                 return;
             };
