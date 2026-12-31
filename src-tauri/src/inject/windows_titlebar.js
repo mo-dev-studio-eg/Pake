@@ -35,7 +35,13 @@
   const config = window["pakeConfig"] || {};
   const platform =
     navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || "";
-  if (config.windows_custom_title_bar !== true || !/win/i.test(platform)) return;
+  // The Rust side marks main-window pages explicitly; the Windows fallback
+  // covers any build path where that flag did not arrive, while page-opened
+  // popups (marked page_popup) keep their native decorations and no bar.
+  const isWindows = /win/i.test(platform);
+  const marked = config.windows_custom_title_bar === true;
+  const unmarkedMainWindow = isWindows && config.page_popup !== true;
+  if (!isWindows || (!marked && !unmarkedMainWindow)) return;
   if (window.top && window.top !== window) return;
 
   const ICONS = {
@@ -411,6 +417,16 @@
     // while hidden, like the color sampling.
     setInterval(() => {
       if (document.hidden) return;
+      // Self-heal: if a page replaced document.body (document.write, SPA
+      // shells) the bar went with it; rebuild instead of staying invisible.
+      if (!bar || !document.body.contains(bar)) {
+        bar = null;
+        buildBar();
+        if (bar) {
+          bar.style.display = shown ? "flex" : "none";
+          paintBar();
+        }
+      }
       syncWindowState();
       syncNavigationState();
     }, 1500);

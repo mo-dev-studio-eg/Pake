@@ -16,6 +16,7 @@
     "allow-webview-navigate",
     "allow-get-navigation-state",
     "allow-set-media-state",
+    "allow-sync-cookies-from",
     "allow-set-title-bar-color",
     "allow-titlebar-double-click",
     "allow-quit-app",

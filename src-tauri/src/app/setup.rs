@@ -116,37 +116,13 @@ impl TrayLabels {
     }
 }
 
-/// Tray button: pull this app's cookies out of the installed browsers and
-/// inject them into the app profile. The click is the consent; nothing is
-/// read at startup. Windows only, like the tray item that calls it.
+/// Tray button: open the picker window listing the supported browsers
+/// found on this device; only the one the user picks is read. The click is
+/// the consent; nothing is read at startup. Windows only, like the tray
+/// item that calls it.
 #[cfg(target_os = "windows")]
 fn sync_browser_cookies(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    let Some(window) = app
-        .get_webview_window("pake")
-        .or_else(|| app.webview_windows().values().next().cloned())
-    else {
-        return;
-    };
-    let app_domain = app
-        .try_state::<crate::app::window::MultiWindowState>()
-        .and_then(|state| state.pake_config.windows.first().map(|w| w.url.clone()))
-        .and_then(|url| tauri::Url::parse(&url).ok())
-        .and_then(|url| {
-            url.domain()
-                .and_then(psl::domain_str)
-                .map(str::to_string)
-                .or_else(|| url.host_str().map(str::to_string))
-        })
-        .filter(|domain| !domain.is_empty());
-    let report = crate::app::browser_cookies::sync_now(&window, app_domain.as_deref());
-    let mut message = format!("Browser cookies: {} imported", report.imported);
-    if !report.lines.is_empty() {
-        message.push_str(" - ");
-        message.push_str(&report.lines.join("; "));
-    }
-    let message = message.replace('"', " ").replace('\\', " ");
-    crate::util::show_toast(&window, &message);
+    crate::app::browser_cookies::open_picker(app);
 }
 
 /// Computes the top-left position centering a menu-bar companion window

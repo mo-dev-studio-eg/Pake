@@ -30,6 +30,14 @@ pub struct BrowserCookie {
     pub same_site: Option<String>,
 }
 
+/// One supported browser found on this device, offered in the picker
+/// window. `id` is `firefox:<n>` or `chromium:<n>` over the detected lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetectedBrowser {
+    pub id: String,
+    pub label: String,
+}
+
 /// Outcome of one sync press: cookies applied plus one human line per
 /// browser tried (plain text for the page toast; never cookie values).
 #[derive(Clone, Debug, Default)]
@@ -646,10 +654,140 @@ mod windows_impl {
         }
         report
     }
+
+    /// Supported browsers actually present on this device, in detection
+    /// order. The picker window offers exactly these.
+    pub fn detected_browsers() -> Vec<super::DetectedBrowser> {
+        let mut detected = Vec::new();
+        for (index, (label, _)) in firefox_roots().iter().enumerate() {
+            detected.push(super::DetectedBrowser {
+                id: format!("firefox:{index}"),
+                label: (*label).to_string(),
+            });
+        }
+        for (index, browser) in chromium_browsers().iter().enumerate() {
+            detected.push(super::DetectedBrowser {
+                id: format!("chromium:{index}"),
+                label: browser.label.to_string(),
+            });
+        }
+        detected
+    }
+
+    /// Sync from one previously detected browser only.
+    pub fn sync_from_source(
+        window: &WebviewWindow,
+        source: &str,
+        app_domain: Option<&str>,
+    ) -> SyncReport {
+        let mut report = SyncReport::default();
+        let (kind, raw_index) = source.split_once(':').unwrap_or((source, ""));
+        let index: usize = raw_index.parse().unwrap_or(usize::MAX);
+        let result = match kind {
+            "firefox" => {
+                let roots = firefox_roots();
+                match roots.get(index) {
+                    Some((label, root)) => {
+                        let label = *label;
+                        (label.to_string(), read_firefox_store(label, root, app_domain))
+                    }
+                    None => ("Firefox".to_string(), Err("browser no longer found".to_string())),
+                }
+            }
+            "chromium" => {
+                let browsers = chromium_browsers();
+                match browsers.get(index) {
+                    Some(browser) => (
+                        browser.label.to_string(),
+                        read_chromium(browser, app_domain),
+                    ),
+                    None => (
+                        "Chromium".to_string(),
+                        Err("browser no longer found".to_string()),
+                    ),
+                }
+            }
+            _ => (kind.to_string(), Err("unknown browser source".to_string())),
+        };
+        match result.1 {
+            Ok(found) => {
+                report
+                    .lines
+                    .push(format!("{}: {} cookies", result.0, found.len()));
+                report.imported = apply_cookies(window, &found);
+            }
+            Err(err) => report.lines.push(format!("{}: {err}", result.0)),
+        }
+        if report.imported > 0 {
+            crate::app::navigation::reload_window(window);
+        }
+        report
+    }
+
+    /// The picker keeps the single-instance-friendly `pake-` label prefix so
+    /// the built-in capability ("pake", "pake-*") grants its one command.
+    const PICKER_LABEL: &str = "pake-cookie-sync";
+
+    /// Show the browser picker window: one button per supported browser
+    /// found on this device; picking one syncs only that browser and closes
+    /// the picker. With nothing detected, say so on the main window instead.
+    pub fn open_picker(app: &tauri::AppHandle) {
+        use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+        let detected = detected_browsers();
+        let Some(main) = app
+            .get_webview_window("pake")
+            .or_else(|| app.webview_windows().values().next().cloned())
+        else {
+            return;
+        };
+        if detected.is_empty() {
+            crate::util::show_toast(&main, "No supported browser found on this device");
+            return;
+        }
+        if let Some(existing) = app.get_webview_window(PICKER_LABEL) {
+            let _ = existing.set_focus();
+            return;
+        }
+        let url = match tauri::Url::parse("about:blank") {
+            Ok(parsed) => WebviewUrl::CustomProtocol(parsed),
+            Err(_) => return,
+        };
+        let window = match WebviewWindowBuilder::new(app, PICKER_LABEL, url)
+            .title("Sync cookies from browser")
+            .inner_size(380.0, 420.0)
+            .min_inner_size(300.0, 220.0)
+            .initialization_script(crate::app::page_request::bridge_script())
+            .build()
+        {
+            Ok(window) => window,
+            Err(_) => return,
+        };
+        let mut items = String::new();
+        for browser in &detected {
+            items.push_str(&format!(
+                "<button data-browser=\"{}\" style=\"display:block;width:100%;text-align:left;padding:10px 12px;margin:0 0 8px;border:1px solid #8884;border-radius:8px;background:transparent;cursor:pointer;font:inherit;\">{}</button>",
+                browser.id, browser.label
+            ));
+        }
+        let html = format!(
+            "<div style=\"font-family:system-ui,sans-serif;padding:16px;\"><h3 style=\"margin:0 0 4px;font-size:15px;\">Sync cookies from browser</h3><p style=\"margin:0 0 14px;font-size:12px;opacity:.75;\">Choose a browser signed in on this device. Only that browser is read.</p>{items}</div>"
+        );
+        let script = format!(
+            "document.body.innerHTML = {}; \
+             document.querySelectorAll('[data-browser]').forEach((b) => \
+               b.addEventListener('click', async () => {{ \
+                 try {{ await window.__PAKE_NATIVE__.core.invoke('sync_cookies_from', {{ source: b.dataset.browser }}); }} catch (e) {{}} \
+                 window.__PAKE_NATIVE__.window.getCurrentWindow().close(); \
+               }}));",
+            serde_json::to_string(&html).unwrap_or_else(|_| "\"\"".to_string())
+        );
+        let _ = window.eval(script);
+        let _ = window.set_focus();
+    }
 }
 
 #[cfg(target_os = "windows")]
-pub use windows_impl::sync_now;
+pub use windows_impl::{open_picker, sync_from_source, sync_now};
 
 #[cfg(not(target_os = "windows"))]
 pub fn sync_now(_window: &tauri::WebviewWindow, _app_domain: Option<&str>) -> SyncReport {
@@ -658,6 +796,18 @@ pub fn sync_now(_window: &tauri::WebviewWindow, _app_domain: Option<&str>) -> Sy
         lines: vec!["Cookie sync is available on Windows only".to_string()],
     }
 }
+
+#[cfg(not(target_os = "windows"))]
+pub fn sync_from_source(
+    _window: &tauri::WebviewWindow,
+    _source: &str,
+    _app_domain: Option<&str>,
+) -> SyncReport {
+    sync_now(_window, _app_domain)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn open_picker(_app: &tauri::AppHandle) {}
 
 #[cfg(test)]
 mod tests {

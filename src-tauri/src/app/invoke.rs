@@ -1619,6 +1619,50 @@ pub fn set_media_state(
     Ok(())
 }
 
+/// Sync cookies from the one browser the user picked in the picker window
+/// (`firefox:<n>` / `chromium:<n>` over the detected browsers). Only the
+/// picker window (label `pake-cookie-sync`, matched by the `pake-*`
+/// capability) calls this; the result is reported as a toast on the main
+/// window, whose profile receives the cookies.
+#[command]
+pub fn sync_cookies_from(app: AppHandle, source: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use tauri::Manager;
+        let Some(window) = app
+            .get_webview_window("pake")
+            .or_else(|| app.webview_windows().values().next().cloned())
+        else {
+            return Ok(());
+        };
+        let app_domain = app
+            .try_state::<crate::app::window::MultiWindowState>()
+            .and_then(|state| state.pake_config.windows.first().map(|w| w.url.clone()))
+            .and_then(|url| tauri::Url::parse(&url).ok())
+            .and_then(|url| {
+                url.domain()
+                    .and_then(psl::domain_str)
+                    .map(str::to_string)
+                    .or_else(|| url.host_str().map(str::to_string))
+            })
+            .filter(|domain| !domain.is_empty());
+        let report =
+            crate::app::browser_cookies::sync_from_source(&window, &source, app_domain.as_deref());
+        let mut message = format!("Browser cookies: {} imported", report.imported);
+        if !report.lines.is_empty() {
+            message.push_str(" - ");
+            message.push_str(&report.lines.join("; "));
+        }
+        let message = message.replace('"', " ").replace('\\', " ");
+        crate::util::show_toast(&window, &message);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, source);
+    }
+    Ok(())
+}
+
 #[command]
 pub fn titlebar_double_click(window: WebviewWindow) {
     #[cfg(target_os = "macos")]

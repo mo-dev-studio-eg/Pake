@@ -31,6 +31,7 @@ fn main() {
             "webview_navigate",
             "get_navigation_state",
             "set_media_state",
+            "sync_cookies_from",
             "set_title_bar_color",
             "titlebar_double_click",
             "quit_app",

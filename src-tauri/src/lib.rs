@@ -68,7 +68,7 @@ use app::{
     invoke::{
         clear_dock_badge, close_notification, download_file, get_navigation_state,
         increment_dock_badge, quit_app, reveal_download, send_notification, set_dock_badge,
-        set_dock_badge_label, set_media_state, set_title_bar_color, set_zoom,
+        set_dock_badge_label, set_media_state, set_title_bar_color, set_zoom, sync_cookies_from,
         titlebar_double_click, update_theme_mode, webview_navigate,
     },
     setup::{set_global_shortcut, set_system_tray},
@@ -772,6 +772,7 @@ pub fn run_app() {
             webview_navigate,
             get_navigation_state,
             set_media_state,
+            sync_cookies_from,
             set_title_bar_color,
             titlebar_double_click,
             quit_app,
