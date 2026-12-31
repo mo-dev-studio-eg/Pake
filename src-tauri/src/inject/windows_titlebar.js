@@ -132,6 +132,10 @@
     #pake-windows-title-bar .pake-wtb-nav:not(:disabled):hover { background: rgba(127, 127, 140, 0.22); }
     #pake-windows-title-bar .pake-wtb-close:hover { background: #e81123; color: #ffffff; }
     #pake-windows-title-bar button:disabled { opacity: 0.35; }
+    /* Halo guarantees glyphs read on either polarity of page background. */
+    #pake-windows-title-bar button svg {
+      filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.6)) drop-shadow(0 0 1px rgba(255, 255, 255, 0.45));
+    }
     #pake-windows-title-bar .pake-wtb-drag {
       flex: 1; min-width: 24px; display: flex; align-items: center; justify-content: center;
       overflow: hidden; cursor: default;
@@ -328,6 +332,17 @@
       }
       el = el.parentElement;
     }
+    syncMergedForeground();
+  }
+
+  // Fallback when no opaque ancestor exists (transparent header chain):
+  // sample the painted page just under the bar, like the normal paint does.
+  function syncMergedForeground() {
+    if (!merged || !shown || !bar) return;
+    const color = pageTopColor();
+    if (color) {
+      bar.style.color = foregroundForColor(color);
+    }
   }
 
   // Reserve physical room for our button groups inside the site header:
@@ -486,6 +501,7 @@
       paintBar();
       adjustSiteHeaders();
       applyMergedInsets();
+      syncMergedForeground();
     }
   }
 
