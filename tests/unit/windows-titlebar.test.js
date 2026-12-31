@@ -27,6 +27,10 @@ function loadTitleBarHelpers() {
 }
 
 describe("Windows custom title bar helpers", () => {
+  it("builds glyphs with DOM APIs, never innerHTML (Trusted Types pages block it)", () => {
+    expect(titleBarSource.includes(".innerHTML")).toBe(false);
+    expect(titleBarSource.includes("createElementNS")).toBe(true);
+  });
   it("stays inert without the Windows custom-title-bar config", () => {
     const helpers = loadTitleBarHelpers();
     expect(helpers).toBeDefined();

@@ -44,18 +44,59 @@
   if (!isWindows || (!marked && !unmarkedMainWindow)) return;
   if (window.top && window.top !== window) return;
 
-  const ICONS = {
-    back: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10.5 3L4.5 8L10.5 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    forward:
-      '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.5 3L11.5 8L5.5 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    minimize:
-      '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 8.5H13" stroke="currentColor"/></svg>',
-    maximize:
-      '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="3.5" y="3.5" width="9" height="9" rx="1" stroke="currentColor"/></svg>',
-    restore:
-      '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="3.5" y="5.5" width="7" height="7" rx="1" stroke="currentColor"/><path d="M5.5 3.5H11.5C12.0523 3.5 12.5 3.94772 12.5 4.5V10.5" stroke="currentColor"/></svg>',
-    close: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5" stroke="currentColor"/></svg>',
+  // Glyph shapes built with DOM APIs, never innerHTML: pages with a
+  // Trusted Types policy (YouTube Music) block string HTML assignment and
+  // the whole bar build would die on the first button.
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const ICON_SHAPES = {
+    back: [
+      [
+        "path",
+        {
+          d: "M10.5 3L4.5 8L10.5 13",
+          "stroke-width": "1.4",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        },
+      ],
+    ],
+    forward: [
+      [
+        "path",
+        {
+          d: "M5.5 3L11.5 8L5.5 13",
+          "stroke-width": "1.4",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        },
+      ],
+    ],
+    minimize: [["path", { d: "M3 8.5H13" }]],
+    maximize: [["rect", { x: "3.5", y: "3.5", width: "9", height: "9", rx: "1" }]],
+    restore: [
+      ["rect", { x: "3.5", y: "5.5", width: "7", height: "7", rx: "1" }],
+      ["path", { d: "M5.5 3.5H11.5C12.0523 3.5 12.5 3.94772 12.5 4.5V10.5" }],
+    ],
+    close: [["path", { d: "M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5" }]],
   };
+
+  function makeSvg(name) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("aria-hidden", "true");
+    for (const [tag, attrs] of ICON_SHAPES[name] || []) {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [key, value] of Object.entries(attrs)) {
+        el.setAttribute(key, value);
+      }
+      el.setAttribute("stroke", "currentColor");
+      svg.appendChild(el);
+    }
+    return svg;
+  }
 
   const CSS = `
     html.pake-wtb-on {
@@ -111,13 +152,13 @@
     return window.__PAKE_NATIVE__?.core?.invoke?.(command, args) ?? Promise.reject(new Error("no bridge"));
   }
 
-  function makeButton(className, label, svg, onClick) {
+  function makeButton(className, label, icon, onClick) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = className;
     button.setAttribute("aria-label", label);
     button.title = label;
-    button.innerHTML = svg;
+    button.appendChild(makeSvg(icon));
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       onClick();
@@ -155,10 +196,10 @@
 
     const left = document.createElement("div");
     left.className = "pake-wtb-group";
-    backButton = makeButton("pake-wtb-nav", "Back", ICONS.back, () =>
+    backButton = makeButton("pake-wtb-nav", "Back", "back", () =>
       invoke("webview_navigate", { action: "back" }).catch(() => {}),
     );
-    forwardButton = makeButton("pake-wtb-nav", "Forward", ICONS.forward, () =>
+    forwardButton = makeButton("pake-wtb-nav", "Forward", "forward", () =>
       invoke("webview_navigate", { action: "forward" }).catch(() => {}),
     );
     backButton.disabled = true;
@@ -182,10 +223,10 @@
 
     const right = document.createElement("div");
     right.className = "pake-wtb-group";
-    const minimizeButton = makeButton("pake-wtb-caption", "Minimize", ICONS.minimize, () =>
+    const minimizeButton = makeButton("pake-wtb-caption", "Minimize", "minimize", () =>
       appWindow()?.minimize?.(),
     );
-    maximizeButton = makeButton("pake-wtb-caption", "Maximize", ICONS.maximize, async () => {
+    maximizeButton = makeButton("pake-wtb-caption", "Maximize", "maximize", async () => {
       const win = appWindow();
       if (!win) return;
       if (await win.isFullscreen?.().catch(() => false)) {
@@ -194,7 +235,7 @@
         win.toggleMaximize?.()?.catch?.(() => {});
       }
     });
-    const closeButton = makeButton("pake-wtb-caption pake-wtb-close", "Close", ICONS.close, () =>
+    const closeButton = makeButton("pake-wtb-caption pake-wtb-close", "Close", "close", () =>
       appWindow()?.close?.(),
     );
     right.append(minimizeButton, maximizeButton, closeButton);
@@ -331,7 +372,7 @@
     setShown(!fullscreen);
     if (maximizeButton) {
       const restore = Boolean(fullscreen || maximized);
-      maximizeButton.innerHTML = restore ? ICONS.restore : ICONS.maximize;
+      maximizeButton.replaceChildren(makeSvg(restore ? "restore" : "maximize"));
       maximizeButton.title = restore ? "Restore" : "Maximize";
       maximizeButton.setAttribute("aria-label", maximizeButton.title);
     }
