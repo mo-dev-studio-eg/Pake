@@ -1536,7 +1536,8 @@ fn build_window(
     #[cfg(target_os = "windows")]
     if windows_custom_title_bar {
         window_builder = window_builder
-            .initialization_script(include_str!("../inject/windows_titlebar.js"));
+            .initialization_script(include_str!("../inject/windows_titlebar.js"))
+            .initialization_script(include_str!("../inject/tabs.js"));
     }
 
     #[cfg(target_os = "macos")]

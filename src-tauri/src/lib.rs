@@ -72,6 +72,7 @@ use app::{
         titlebar_double_click, update_theme_mode, webview_navigate,
     },
     setup::{set_global_shortcut, set_system_tray},
+    tabs::{activate_tab, close_tab, get_tabs, open_tab, tabs_set_offset},
     window::{
         open_additional_window_safe, reveal_built_window, save_last_url, set_window,
         show_app_window, MultiWindowState,
@@ -773,6 +774,11 @@ pub fn run_app() {
             get_navigation_state,
             set_media_state,
             sync_cookies_from,
+            get_tabs,
+            tabs_set_offset,
+            open_tab,
+            activate_tab,
+            close_tab,
             set_title_bar_color,
             titlebar_double_click,
             quit_app,
@@ -790,6 +796,9 @@ pub fn run_app() {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             app.manage(crate::util::LastDownload::default());
+            app.manage(crate::app::tabs::TabsState::new(
+                pake_config.windows[0].url.clone(),
+            ));
             app.manage(MultiWindowState::new(
                 pake_config.clone(),
                 tauri_config.clone(),
@@ -883,6 +892,10 @@ pub fn run_app() {
             Ok(())
         })
         .on_window_event(move |_window, _event| {
+            if let tauri::WindowEvent::Resized(_) = _event {
+                #[cfg(target_os = "windows")]
+                app::tabs::layout_children(_window.app_handle());
+            }
             if let tauri::WindowEvent::Focused(true) = _event {
                 if _window.label() == "pake" {
                     app::invoke::resync_title_unread_badge(_window.app_handle());

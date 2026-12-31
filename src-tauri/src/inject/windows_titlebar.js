@@ -44,12 +44,14 @@
   if (!isWindows || (!marked && !unmarkedMainWindow)) return;
   if (window.top && window.top !== window) return;
 
-  // YouTube Music merge mode: instead of reserving a strip above the page,
-  // our bar goes transparent and takes the site header's own height so the
-  // logo, search box, cast button and avatar sit inside the same band as
+  // Merge mode (YouTube Music, GitHub): instead of reserving a strip above
+  // the page, our bar goes transparent and takes the site header's own
+  // height so the logo, search box and avatar sit inside the same band as
   // our nav/caption buttons. The header gets physical side insets for the
   // button groups; no html padding and no fixed-header shifting apply.
-  const merged = /(^|\.)music\.youtube\.com$/.test(location.hostname);
+  const merged =
+    /(^|\.)music\.youtube\.com$/.test(location.hostname) ||
+    location.hostname === "github.com";
   const mergedOriginals = new Map();
 
   // Glyph shapes built with DOM APIs, never innerHTML: pages with a
@@ -302,15 +304,16 @@
     // Most reliable anchor: the search input lives inside the header band,
     // so walk up from it to the widest ancestor still pinned to the top.
     let el =
-      document.querySelector("input#search, input[name='search_query'], #search-input input") ||
-      null;
+      document.querySelector(
+        "input#search, input[name='search_query'], #search-input input, input#query-builder-test, .Header-search input, header input",
+      ) || null;
     while (el && el !== document.body) {
       const rect = el.getBoundingClientRect();
       if (rect.top < 10 && rect.height >= 40 && rect.height <= 96) return el;
       el = el.parentElement;
     }
     const candidates = document.querySelectorAll(
-      "ytmusic-header, ytmusic-nav-bar, #header, ytd-masthead, #masthead-container, header",
+      "ytmusic-header, ytmusic-nav-bar, #header, ytd-masthead, #masthead-container, header.Header, .Header, [role='banner'], header",
     );
     for (const candidate of candidates) {
       const rect = candidate.getBoundingClientRect();

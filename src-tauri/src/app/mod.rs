@@ -34,6 +34,7 @@ pub mod recovery;
 #[cfg(target_os = "macos")]
 pub mod script_dialogs;
 pub mod setup;
+pub mod tabs;
 #[cfg(target_os = "macos")]
 pub mod tab_bar;
 pub mod title_bar;
